@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#161a19" media="(prefers-color-scheme:dark)"><meta name="theme-color" content="#f7f8f7" media="(prefers-color-scheme:light)">
+<title>Free AI</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f7f8f7,#161a19);--panel:light-dark(#fff,#1f2523);--ink:light-dark(#1b2421,#e6ecea);
+--soft:light-dark(#5b6864,#9aa8a3);--line:light-dark(#dbe1de,#323b38);--accent:light-dark(#0b6b57,#5cc9ad);--on:light-dark(#fff,#0c1f1a);--bad:light-dark(#a8321f,#f0937f)}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;height:100dvh;display:flex;background:var(--bg);color:var(--ink);font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}button{cursor:pointer;background:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;touch-action:manipulation}
+button.main{background:var(--accent);color:var(--on);border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+aside{width:240px;border-right:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:10px}
+#chats{flex:1;overflow:auto}.chat{display:flex}.chat button{border:0;padding:6px 8px;color:var(--soft)}
+.chat button:first-child{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat.on{background:var(--panel);border-radius:8px}.chat.on button:first-child{color:var(--ink)}
+main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:12px 20px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;max-width:100%}
+#cwd{flex:1;min-width:160px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.tog{display:inline-flex;align-items:center;gap:5px;font-size:14px;color:var(--soft);white-space:nowrap}.tog input{margin:0;accent-color:var(--accent)}
+#menu{display:none;padding:6px 9px;line-height:1;align-items:center}#menu svg,#attach svg{display:block}
+#backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:15}
+#log{flex:1;overflow:auto;padding:24px 20px}.msg{max-width:760px;margin:0 auto 22px;overflow-wrap:anywhere}
+.user .body{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;white-space:pre-wrap;width:fit-content;max-width:85%;margin-left:auto}
+.atts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;white-space:normal}
+.att{display:inline-flex;align-items:center;gap:6px;max-width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px 8px;font-size:13px;line-height:1.4}
+.att span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px}.att button{border:0;padding:0 2px;color:var(--soft);font-size:16px;line-height:1;background:none}
+.note{font-size:13px;color:var(--soft)}.err{color:var(--bad)}pre{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto}
+code{font:14px/1.5 Consolas,monospace}.body p{margin:0 0 12px}.body h3{font-size:18px;margin:16px 0 6px}
+.step{max-width:760px;margin:0 auto 18px;font-size:14px}
+.step details{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.step summary{cursor:pointer;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step summary code{color:var(--accent)}.step pre{margin:8px 0 2px;max-height:320px;border:0;background:var(--bg)}
+.approval{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;color:var(--soft)}.approval button{padding:3px 10px}
+form#f{max-width:800px;width:100%;margin:0 auto;padding:0 20px 20px}
+.compose{display:flex;gap:8px;align-items:end}
+#files{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+textarea{flex:1;resize:none;max-height:200px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+#attach{flex:none;padding:8px 10px;line-height:1;display:inline-flex;align-items:center}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:min(600px,94vw);padding:22px}dialog h2{margin:0 0 6px;font-size:20px}
+.prov{border-top:1px solid var(--line);padding:12px 0}.prov form{display:flex;gap:8px;margin-top:6px}.prov input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}a{color:var(--accent)}
+@media(max-width:700px){
+ body{display:block}
+ aside{position:fixed;inset:0 auto 0 0;width:min(82vw,300px);z-index:20;background:var(--panel);transform:translateX(-105%);transition:transform .2s;visibility:hidden}
+ body.nav aside{transform:none;visibility:visible;box-shadow:0 0 40px rgba(0,0,0,.4)}
+ body.nav #backdrop{display:block}
+ #menu{display:inline-flex}
+ main{height:100dvh}
+ header{padding:10px 12px;gap:6px}
+ header select{flex:1 1 auto;min-width:0}
+ #cwd{flex:1 1 100%;min-width:0;order:9}
+ .tog{font-size:13px}
+ #log{padding:14px 12px}
+ .msg,.step{max-width:none}
+ .user .body{max-width:90%}
+ form#f{padding:0 10px calc(10px + env(safe-area-inset-bottom))}
+ button{padding:8px 12px}
+ #attach{padding:9px 11px}
+ .att span{max-width:130px}
+}
+</style></head><body>
+<div id="backdrop"></div>
+<aside><button class="main" id="new">New chat</button><div id="chats"></div><button id="open">Settings</button></aside>
+<main><header><button id="menu" aria-label="Chats" title="Chats"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button><select id="model" aria-label="Model"></select>
+<label class="tog"><input type="checkbox" id="agent"> Agent</label>
+<input id="cwd" placeholder="Workspace folder" title="Folder the agent works in. Leave empty for this app's folder." aria-label="Workspace folder" spellcheck="false" hidden>
+<label class="tog" id="askwrap" hidden><input type="checkbox" id="ask"> Ask before changes</label></header>
+<div id="log" aria-live="polite"></div>
+<form id="f"><div id="files" hidden></div><div class="compose">
+<button type="button" id="attach" aria-label="Attach files" title="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.83l8.49-8.48"/></svg></button>
+<input type="file" id="file" multiple hidden>
+<textarea id="in" rows="1" placeholder="Ask anything" aria-label="Message"></textarea><button class="main" id="send">Send</button></div></form></main>
+<dialog id="dlg"><h2>Settings</h2><p class="note">Keys are optional. The app works without any, and each free key you add gives it more models to switch between. Keys are saved only on this PC. Image attachments need a key for a model that can see images (Gemini or OpenRouter).</p><p class="note" id="phone"></p><div id="provs"></div><form method="dialog"><button>Close</button></form></dialog>
+<script>
+const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const _fetch=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _fetch(...a);if(r.status===401&&!String(a[0]).includes('/api/login')){location.reload();throw Error('login required')}return r};
+let chats=[];try{chats=JSON.parse(localStorage.chats||'[]')}catch{}
+let cur=null,ctl=null,agentPref=localStorage.agent==='1',askPref=localStorage.ask!=='0',pending=[],sending=false;
+const save=()=>{try{localStorage.chats=JSON.stringify(chats)}catch{}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const strip=s=>{s=String(s||'');if(!/^\s* thinking/.test(s))return s;const i=s.indexOf('</think>');return i<0?'':s.slice(i+8).trimStart()};
+const inline=s=>esc(s).split(/(`[^`\n]+`)/).map((p,i)=>i%2?'<code>'+p.slice(1,-1)+'</code>':p.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')).join('');
+// Everything is escaped before any tag is added, so model output cannot inject HTML.
+const md=s=>s.split(/```/).map((p,i)=>i%2?'<pre><code>'+esc(p.replace(/^[\w+#.-]*\n/,''))+'</code></pre>':
+ p.split(/\n{2,}/).filter(x=>x.trim()).map(b=>{const h=b.match(/^#{1,6} (.+)(?:\n([\s\S]*))?$/);
+ return h?'<h3>'+inline(h[1])+'</h3>'+(h[2]?'<p>'+inline(h[2]).replace(/\n/g,'<br>')+'</p>':''):'<p>'+inline(b).replace(/^[ \t]*[-*] /gm,'• ').replace(/\n/g,'<br>')+'</p>'}).join('')).join('');
+const fmtSize=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+const closeNav=()=>document.body.classList.remove('nav');
+$('menu').onclick=()=>document.body.classList.add('nav');$('backdrop').onclick=closeNav;
+$('cwd').value=localStorage.cwd||'';$('ask').checked=askPref;
+$('cwd').oninput=e=>{try{localStorage.cwd=e.target.value}catch{}};
+$('ask').onchange=e=>{askPref=e.target.checked;try{localStorage.ask=askPref?'1':'0'}catch{}};
+$('agent').onchange=e=>{if(e.target.disabled)return;agentPref=e.target.checked;try{localStorage.agent=agentPref?'1':'0'}catch{}syncMode();$('in').focus()};
+$('attach').onclick=()=>$('file').click();
+$('file').onchange=e=>{addFiles(e.target.files);e.target.value=''};
+$('in').addEventListener('paste',e=>{const fs=[...(e.clipboardData?.files||[])];if(fs.length){e.preventDefault();addFiles(fs)}});
+function addFiles(list){for(const f of list){if(f.size>20*1024*1024){alert(f.name+' is too big (max 20 MB)');continue}pending.push(f)}drawFiles();$('in').focus()}
+function drawFiles(){const box=$('files');box.hidden=!pending.length;
+ box.replaceChildren(...pending.map((f,i)=>{const c=el('span','att'),b=el('button','','×');b.type='button';b.setAttribute('aria-label','Remove '+f.name);b.onclick=()=>{pending.splice(i,1);drawFiles()};c.append(el('span','',f.name+' · '+fmtSize(f.size)),b);return c}))}
+function syncMode(){const on=cur?!!cur.agent:agentPref,a=$('agent');a.checked=on;a.disabled=!!(cur&&cur.messages.length);
+ $('cwd').hidden=$('askwrap').hidden=!on;$('in').placeholder=on?'Describe a task for the agent':'Ask anything'}
+function preview(name,raw){let a={};try{a=JSON.parse(raw||'{}')}catch{}const v=a.command??a.path??a.pattern??'';return String(v||raw||'').replace(/\s+/g,' ').slice(0,100)}
+function toolView(name,raw,output,live){const d=el('div','step'),det=el('details'),sum=el('summary'),pre=el('pre','tout');
+ sum.append(el('code','',name),' ',el('span','targ',preview(name,raw)));pre.textContent=output==null?'…':output;
+ det.open=!!live&&output==null;det.append(sum,pre);d.append(det);return{d,det,pre}}
+function msgEl(m){const d=el('div','msg '+m.role),b=el('div','body'),n=el('div','note',m.model||'');
+ if(m.role=='user'){b.textContent=m.display??m.content;
+  if(m.attachments&&m.attachments.length){const a=el('div','atts');for(const f of m.attachments)a.append(el('span','att',f.name+(f.size?' · '+fmtSize(f.size):'')));b.append(a)}}
+ else b.innerHTML=md(strip(m.content||''));
+ d.append(b,n);return{d,b,n}}
+function draw(){const L=$('log'),steps={};L.replaceChildren();
+ if(cur){for(const m of cur.messages){
+  if(m.role=='tool'){const v=steps[m.tool_call_id];if(v){v.pre.textContent=m.content||'';v.det.open=false}else L.append(toolView(m.name||'tool','',m.content||'').d);continue}
+  if(m.role=='assistant'&&m.tool_calls&&m.tool_calls.length){
+   if(strip(m.content||'').trim())L.append(msgEl(m).d);
+   for(const c of m.tool_calls){const f=c.function||{},v=toolView(f.name||'tool',f.arguments,'',false);v.pre.textContent='(no result)';v.det.open=false;steps[c.id]=v;L.append(v.d)}
+   continue}
+  if(m.role=='assistant'&&!strip(m.content||'').trim())continue;
+  L.append(msgEl(m).d)}}
+ else L.append(el('div','msg note','Your message goes to the best free model available. If it hits a limit, the next one takes over.'));
+ $('chats').replaceChildren(...chats.map(c=>{const r=el('div','chat'+(c==cur?' on':'')),a=el('button','',c.title),x=el('button','','×');x.setAttribute('aria-label','Delete chat');
+  a.onclick=()=>{if(!ctl){cur=c;closeNav();draw()}};x.onclick=()=>{if(ctl)return;chats=chats.filter(k=>k!=c);if(cur==c)cur=null;save();draw()};r.append(a,x);return r}));
+ syncMode();L.scrollTop=1e9}
+async function status(){const s=await(await fetch('/api/status')).json(),m=$('model'),v=m.value||'auto';
+ m.replaceChildren(new Option('Auto: best free model','auto'),new Option('Only this PC (private, unlimited)','local'));
+ for(const p of s)if(p.models.length){const g=el('optgroup');g.label=p.name;p.models.forEach(x=>g.append(new Option(x.id.slice(p.id.length+1)+(x.resting?' (resting)':''),x.id)));m.append(g)}
+ m.value=v;if(m.selectedIndex<0)m.value='auto';
+ $('provs').replaceChildren(...s.map(p=>{const d=el('div','prov'),a=el('a','',p.local?'Install':'Get a free key');a.href=p.signup;a.target='_blank';a.rel='noreferrer';a.hidden=p.keyless;
+  d.append(el('b','',p.name),' ',a,el('div','note',p.problem||(p.models.length?p.models.length+(p.models.length>1?' models':' model')+' ready'+(p.keyless?', no key needed':''):p.local?'Not running, or no model installed':p.has_key||p.keyless?(p.keyless?'Could not be reached':'Key saved, but no models could be loaded'):'No key yet')));
+  if(!p.local&&!p.keyless){const f=el('form'),i=el('input');i.type='password';i.autocomplete='off';i.placeholder=p.has_key?'Key saved. Paste to replace, or save empty to remove':'Paste key';i.setAttribute('aria-label',p.name+' key');
+   f.append(i,el('button','','Save'));f.onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:p.id,key:i.value})});
+   if(!r.ok)return alert((await r.json()).detail);status()};d.append(f)}return d}));return s}
+async function showInfo(){try{const i=await(await fetch('/api/info')).json();$('phone').textContent=i.urls&&i.urls.length?'Open on your phone: '+i.urls.join('  ·  '):''}catch{}}
+async function uploadOne(file,workspace){const data=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error||Error('could not read file'));r.readAsDataURL(file)});
+ const r=await fetch('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:file.name,data:String(data).split(',').pop(),workspace})});
+ if(!r.ok){let m='upload failed';try{m=(await r.json()).detail||m}catch{}throw Error(m)}
+ return await r.json()}
+async function runChat(chat,t){const L=$('log'),{d,b,n}=msgEl({role:'assistant',content:''});n.textContent='Thinking…';L.append(d);L.scrollTop=1e9;
+ let out='',model='',sw=[],err='';ctl=new AbortController();$('send').textContent='Stop';
+ const on=e=>{if(e.type=='text')out+=e.text;if(e.type=='reset')out='';if(e.type=='model')model=e.model;if(e.type=='switch')sw.push(e.model+': '+e.reason);if(e.type=='error')err=e.message;
+  const low=L.scrollHeight-L.scrollTop-L.clientHeight<80;b.innerHTML=md(strip(out));n.textContent=(model||'Thinking…')+(sw.length?' · switched after '+sw.join('; '):'');if(low)L.scrollTop=1e9};
+ const hist=chat.messages.map(m=>{const x={role:m.role,content:strip(m.content)};if(m.attachments)x.attachments=m.attachments;return x});
+ try{const r=await fetch('/api/chat',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model:$('model').value,messages:hist})});
+  if(!r.ok)throw Error();const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const l=buf.split('\n');buf=l.pop();l.filter(Boolean).forEach(x=>on(JSON.parse(x)))}
+ }catch(e){if(e.name!='AbortError')err='Lost connection to the Free AI server. Is its window still open?';else if(!out)n.textContent='Stopped'}
+ if(err){n.textContent=err;n.className='note err'}
+ if(out&&!err)chat.messages.push({role:'assistant',content:out,model});
+ else{chat.messages.pop();$('in').value=t;if(!chat.messages.length){chats=chats.filter(c=>c!=chat);cur=null}}
+ ctl=null;$('send').textContent='Send';save();status()}
+async function runAgent(chat,t){const L=$('log'),live={b:null,steps:{}},note=el('div','msg note','Agent is thinking…');L.append(note);L.scrollTop=1e9;
+ let model='',err='',transcript=null;ctl=new AbortController();$('send').textContent='Stop';
+ const ask=e=>{const box=el('div','approval'),v=live.steps[e.call_id],say=e.name=='bash'?'Run this command?':e.name=='write'?'Write this file?':'Apply this edit?';
+  const yes=el('button','main','Allow'),no=el('button','','Deny');
+  const decide=async allow=>{yes.disabled=no.disabled=true;try{const r=await fetch('/api/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:e.id,allow})});if(!r.ok)throw 0;box.replaceChildren(el('span','',allow?'Allowed':'Denied'))}catch{box.replaceChildren(el('span','err','Could not answer. Is the server still running?'))}};
+  yes.onclick=()=>decide(true);no.onclick=()=>decide(false);box.append(el('span','',say),yes,no);(v?v.d:L).append(box)};
+ const on=e=>{const low=L.scrollHeight-L.scrollTop-L.clientHeight<120;
+  if(e.type=='model'){model=e.model;if(!live.b)note.textContent=model+' · thinking…'}
+  else if(e.type=='text'){if(!live.b){note.remove();const box=msgEl({role:'assistant',content:''});L.append(box.d);live.b={...box,raw:''}}live.b.raw+=e.text;live.b.b.innerHTML=md(strip(live.b.raw));live.b.n.textContent=model}
+  else if(e.type=='reset'){if(live.b){live.b.raw='';live.b.b.innerHTML=''}}
+  else if(e.type=='tool_start'){note.remove();live.b=null;const v=toolView(e.name,e.arguments,null,true);live.steps[e.id]=v;L.append(v.d)}
+  else if(e.type=='approval')ask(e);
+  else if(e.type=='tool_end'){const v=live.steps[e.id];if(v){v.pre.textContent=e.output;v.det.open=true}}
+  else if(e.type=='done'){transcript=e.messages;model=e.model}
+  else if(e.type=='error'){err=e.message;if(e.messages)transcript=e.messages}
+  if(low)L.scrollTop=1e9};
+ const hist=chat.messages.map(m=>{const x={role:m.role,content:strip(m.content||'')};if(m.tool_calls)x.tool_calls=m.tool_calls;if(m.name)x.name=m.name;if(m.tool_call_id)x.tool_call_id=m.tool_call_id;if(m.attachments)x.attachments=m.attachments;return x});
+ try{const r=await fetch('/api/agent',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model:$('model').value,workspace:$('cwd').value.trim(),auto:!$('ask').checked,messages:hist})});
+  if(!r.ok){let m='';try{m=(await r.json()).detail||''}catch{}throw Error(m||'The server refused the request.')}
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const l=buf.split('\n');buf=l.pop();l.filter(Boolean).forEach(x=>on(JSON.parse(x)))}
+ }catch(e){if(e.name=='AbortError'){if(!transcript)err='Stopped'}else err=e.message||'Lost connection to the Free AI server. Is its window still open?'}
+ ctl=null;$('send').textContent='Send';
+ if(transcript&&transcript.length){chat.messages.push(...transcript);save();draw();if(err){$('log').append(el('div','msg note err',err));$('log').scrollTop=1e9}status();return}
+ chat.messages.pop();$('in').value=t;if(!chat.messages.length){chats=chats.filter(c=>c!=chat);cur=null}
+ save();draw();if(err){$('log').append(el('div','msg note err',err));$('log').scrollTop=1e9}status()}
+async function send(){if(ctl||sending)return;const t=$('in').value.trim(),files=pending.slice();if(!t&&!files.length)return;sending=true;
+ try{
+  const agentNow=$('agent').checked,ws=agentNow?$('cwd').value.trim():'';
+  let atts=[];
+  if(files.length){$('send').textContent='Attaching…';try{for(const f of files)atts.push(await uploadOne(f,ws))}catch(e){alert('Could not attach file: '+e.message);return}
+   $('send').textContent='Send'}
+  $('in').value='';$('in').style.height='';pending=[];drawFiles();
+  if(!cur){cur={title:(t||atts[0].name).slice(0,50),messages:[],agent:$('agent').checked};chats.unshift(cur)}
+  const chat=cur,msg={role:'user',content:t};if(atts.length){msg.display=t;msg.attachments=atts}
+  chat.messages.push(msg);save();draw();sending=false;
+  if(chat.agent)return runAgent(chat,t);return runChat(chat,t)
+ }finally{sending=false;if(!ctl&&$('send').textContent=='Attaching…')$('send').textContent='Send'}}
+$('f').onsubmit=e=>{e.preventDefault();ctl?ctl.abort():send()};
+$('in').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};
+$('in').oninput=e=>{e.target.style.height='auto';e.target.style.height=e.target.scrollHeight+'px'};
+$('new').onclick=()=>{if(!ctl){cur=null;closeNav();draw();$('in').focus()}};$('open').onclick=()=>{closeNav();$('dlg').showModal();status();showInfo()};
+draw();status().then(s=>{if(!s.some(p=>p.models.length))$('dlg').showModal();showInfo()});
+</script></body></html>

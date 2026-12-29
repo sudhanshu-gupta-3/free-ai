@@ -1,0 +1,9 @@
+keys.json
+__pycache__/
+uploads/
+*.pyc
+.venv/
+venv/
+.env
+*.log
+bin/
