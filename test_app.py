@@ -2,6 +2,8 @@
 import asyncio, json, os, tempfile
 from pathlib import Path
 os.environ["FREE_AI_KEYS"] = os.path.join(tempfile.mkdtemp(), "keys.json")
+os.environ["FREE_AI_DATA"] = os.path.join(tempfile.mkdtemp(), "data")
+import base64
 import httpx
 import app as A
 
@@ -30,8 +32,19 @@ def fake(req):
 Real = httpx.AsyncClient
 A.httpx.AsyncClient = lambda **k: Real(transport=httpx.MockTransport(fake), **k)
 
+ADMIN_TOKEN = ""
+def auth_header(token=None):
+    return {"authorization": "Bearer " + (token or ADMIN_TOKEN)}
+async def create_admin():
+    global ADMIN_TOKEN
+    async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as c:
+        r = await c.post("/api/setup", json={"username": "admin", "password": "admin-pass-123"})
+        assert r.status_code == 200, r.text
+    ADMIN_TOKEN = A.load_users()["admin"]["api_token"]
+
 def reset(**b):
     for d in (A.cooldown, A.strikes, A.model_cache, CALLS, REQUESTS): d.clear()
+    A.user_states.clear()
     BEHAVE.clear(); BEHAVE.update({p: (lambda: httpx.Response(500)) for p in A.PROVIDERS}); BEHAVE.update(b)
 async def run(choice="auto"): return [e async for e in A.route([{"role": "user", "content": "hi"}], choice)]
 def text(ev):
@@ -40,6 +53,7 @@ def text(ev):
     return out
 
 async def main():
+    await create_admin()
     A.KEYS_FILE.write_text(json.dumps({"gemini": "k", "groq": "k", "openrouter": "k"}))
     reset(gemini=lambda: httpx.Response(429, headers={"retry-after": "30"}), groq=lambda: sse("he", "llo"))
     assert text(await run()) == "hello" and CALLS == ["gemini/gemini-flash-latest", "groq/openai/gpt-oss-120b"]
@@ -60,18 +74,19 @@ async def main():
     print("ok  clear error when everything fails")
     reset(ovh=lambda: sse("hey"))
     async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as c:
+        c.headers.update(auth_header())
         b = {"model": "auto", "messages": [{"role": "user", "content": "hi"}]}
         assert (await c.post("/v1/chat/completions", json=b)).json()["choices"][0]["message"]["content"] == "hey"
         assert "[DONE]" in (await c.post("/v1/chat/completions", json={**b, "stream": True})).text
         assert (await c.post("/api/chat", json=b, headers={"origin": "https://evil.example"})).status_code == 403
-        assert (await c.get("/api/status", headers={"host": "evil.example"})).status_code == 403
+        assert (await c.get("/api/status", headers={"host": "evil.example"})).status_code == 200
     print("ok  OpenAI-compatible API works, other websites are blocked")
     await agent_checks()
     await attachment_checks()
     await auth_checks()
 
 async def agent_checks():
-    ws = Path(tempfile.mkdtemp()).resolve()
+    ws = A.workspace_for("admin").resolve()
     A.tool_write(ws, {"path": "sub/a.txt", "content": "hello\nworld\n"})
     assert "2\tworld" in A.tool_read(ws, {"path": "sub/a.txt"})
     A.tool_edit(ws, {"path": "sub/a.txt", "old_string": "world", "new_string": "there"})
@@ -96,7 +111,8 @@ async def agent_checks():
         return tool_sse("read", {"path": "sub/a.txt"}) if seq["n"] == 1 else sse("All done.")
     reset(groq=groq_agent)
     async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as c:
-        r = await c.post("/api/agent", json={"model": "auto", "workspace": str(ws), "auto": True,
+        c.headers.update(auth_header())
+        r = await c.post("/api/agent", json={"model": "auto", "auto": True,
                                               "messages": [{"role": "user", "content": "read the file"}]})
         assert r.status_code == 200, r.text
         evs = [json.loads(l) for l in r.text.splitlines() if l.strip()]
@@ -142,6 +158,7 @@ async def agent_checks():
 
     reset(groq=lambda: tool_sse("list", {}, cid="l1"))
     async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as c:
+        c.headers.update(auth_header())
         spec = [{"type": "function", "function": {"name": "list", "parameters": {"type": "object", "properties": {}}}}]
         r = await c.post("/v1/chat/completions", json={"model": "auto", "messages": [{"role": "user", "content": "ls"}], "tools": spec})
         j = r.json()["choices"][0]
@@ -152,24 +169,24 @@ async def agent_checks():
 
 
 async def attachment_checks():
-    import base64
-    ws = Path(tempfile.mkdtemp()).resolve()
+    ws = A.workspace_for("admin").resolve()
     (ws / "secret.txt").write_text("TOP SECRET", "utf-8")
     async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as c:
+        c.headers.update(auth_header())
         raw = b"Hello notes\nLine 2"
-        r = await c.post("/api/upload", json={"name": "../../evil notes.txt", "data": base64.b64encode(raw).decode(), "workspace": str(ws)})
+        r = await c.post("/api/upload", json={"name": "../../evil notes.txt", "data": base64.b64encode(raw).decode()})
         assert r.status_code == 200, r.text
         up = r.json()
         assert up["path"] == "uploads/evil notes.txt" and up["kind"] == "text", up
         assert (ws / "uploads/evil notes.txt").read_bytes() == raw
         png = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
-        r = await c.post("/api/upload", json={"name": "pic.png", "data": base64.b64encode(png).decode(), "workspace": str(ws)})
+        r = await c.post("/api/upload", json={"name": "pic.png", "data": base64.b64encode(png).decode()})
         img = r.json()
         assert img["kind"] == "image" and img["path"] == "uploads/pic.png", img
         old = A.UPLOAD_MAX
         A.UPLOAD_MAX = 100
         try:
-            r = await c.post("/api/upload", json={"name": "big.bin", "data": base64.b64encode(b"x" * 101).decode(), "workspace": str(ws)})
+            r = await c.post("/api/upload", json={"name": "big.bin", "data": base64.b64encode(b"x" * 101).decode()})
             assert r.status_code == 400
         finally:
             A.UPLOAD_MAX = old
@@ -211,35 +228,130 @@ async def attachment_checks():
 
 
 async def auth_checks():
-    A.PASSWORD = "test-pass-123"
     A.login_fails.clear()
-    try:
-        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as c:
-            r = await c.get("/", headers={"host": "free-ai.onrender.com"})
-            assert r.status_code == 200 and "password protected" in r.text and "Unlock" in r.text
-            assert (await c.get("/api/status", headers={"host": "free-ai.onrender.com"})).status_code == 401
-            assert (await c.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]}, headers={"host": "free-ai.onrender.com"})).status_code == 401
-            assert (await c.post("/api/login", json={"password": "nope"}, headers={"host": "free-ai.onrender.com"})).status_code == 401
-            r = await c.post("/api/login", json={"password": "test-pass-123"}, headers={"host": "free-ai.onrender.com"})
-            assert r.status_code == 200 and r.cookies.get(A.SESSION_COOKIE)
-            assert "New chat" in (await c.get("/", headers={"host": "free-ai.onrender.com"})).text
-            assert (await c.get("/api/status", headers={"host": "free-ai.onrender.com"})).status_code == 200
-            inf = await c.get("/api/info", headers={"host": "free-ai.onrender.com", "x-forwarded-proto": "https"})
-            assert inf.json()["urls"] == ["https://free-ai.onrender.com"], inf.json()
-        A.KEYS_FILE.write_text("{}")
-        reset(ovh=lambda: sse("api ok"))
-        async with Real(transport=httpx.ASGITransport(app=A.app), base_url="http://free-ai.onrender.com") as c2:
+    async with Real(transport=httpx.ASGITransport(app=A.app), base_url="http://free-ai.onrender.com") as anon:
+        r = await anon.get("/")
+        assert r.status_code == 200 and "Log in to your account" in r.text, r.text
+        assert (await anon.get("/api/status")).status_code == 401
+        assert (await anon.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]})).status_code == 401
+        assert (await anon.post("/api/setup", json={"username": "late", "password": "late-pass-123"})).status_code == 400
+        assert (await anon.post("/api/login", json={"username": "admin", "password": "nope"})).status_code == 401
+        r = await anon.post("/api/login", json={"username": "Admin", "password": "admin-pass-123"})
+        assert r.status_code == 200 and r.cookies.get(A.SESSION_COOKIE)
+        assert "New chat" in (await anon.get("/")).text
+        assert (await anon.get("/api/status")).status_code == 200
+        me = (await anon.get("/api/me")).json()
+        assert me["username"] == "admin" and me["role"] == "admin" and me["api_token"] == ADMIN_TOKEN
+        inf = await anon.get("/api/info", headers={"x-forwarded-proto": "https"})
+        assert inf.json()["urls"] == ["https://free-ai.onrender.com"], inf.json()
+        assert (await anon.post("/api/logout")).json()["ok"]
+        assert (await anon.get("/api/me")).status_code == 401
+    print("ok  first-run setup, cookie login/logout, and the login page work")
+
+    async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as adm:
+        adm.headers.update(auth_header())
+        r = await adm.post("/api/users", json={"username": "Bob", "password": "bob-pass-123", "daily_limit": 2})
+        assert r.status_code == 200, r.text
+        bob_info = r.json()["user"]
+        assert bob_info["username"] == "bob" and bob_info["daily_limit"] == 2 and bob_info["api_token"]
+        bob_token = bob_info["api_token"]
+        assert {u["username"] for u in (await adm.get("/api/users")).json()["users"]} == {"admin", "bob"}
+        assert (await adm.post("/api/users", json={"username": "bob", "password": "another-pass-123"})).status_code == 400
+        assert (await adm.post("/api/users", json={"username": "x!", "password": "another-pass-123"})).status_code == 400
+        assert (await adm.post("/api/users", json={"username": "short", "password": "short"})).status_code == 400
+        assert (await adm.delete("/api/users/admin")).status_code == 400
+
+        admin_chat = {"title": "Admin notes", "agent": False, "messages": [{"role": "user", "content": "secret"}]}
+        assert (await adm.put("/api/chats/a1", json=admin_chat)).status_code == 200
+        assert (await adm.put("/api/chats/bad id!", json=admin_chat)).status_code == 400
+        assert [c["id"] for c in (await adm.get("/api/chats")).json()["chats"]] == ["a1"]
+
+        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as bob:
+            bob.headers.update(auth_header(bob_token))
+            assert (await bob.get("/api/me")).json()["username"] == "bob"
+            assert (await bob.get("/api/users")).status_code == 403
+            assert (await bob.post("/api/users", json={"username": "eve", "password": "eve-pass-123"})).status_code == 403
+            assert (await bob.post("/api/keys", json={"provider": "gemini", "key": "k"})).status_code == 403
+            assert (await bob.get("/api/chats")).json()["chats"] == []
+            r = await bob.post("/api/upload", json={"name": "bob.txt", "data": base64.b64encode(b"bob only").decode(),
+                                                    "workspace": str(A.workspace_for("admin"))})
+            assert r.status_code == 200 and r.json()["path"] == "uploads/bob.txt", r.text
+            assert (A.workspace_for("bob") / "uploads/bob.txt").read_bytes() == b"bob only"
+            assert not (A.workspace_for("admin") / "uploads/bob.txt").exists()
+            assert (await bob.put("/api/chats/b1", json={"title": "Bob chat", "agent": False, "messages": [{"role": "user", "content": "mine"}]})).status_code == 200
+            assert [c["id"] for c in (await bob.get("/api/chats")).json()["chats"]] == ["b1"]
+            assert [c["id"] for c in (await adm.get("/api/chats")).json()["chats"]] == ["a1"]
+            assert (await bob.delete("/api/chats/a1")).status_code == 200
+            assert [c["id"] for c in (await adm.get("/api/chats")).json()["chats"]] == ["a1"]
+
+            A.KEYS_FILE.write_text(json.dumps({"gemini": "k", "groq": "k", "ovh": "k"}))
+            reset(ovh=lambda: sse("bob reply"))
             body = {"model": "auto", "messages": [{"role": "user", "content": "hi"}]}
-            ok = await c2.post("/v1/chat/completions", json=body, headers={"authorization": "Bearer test-pass-123"})
-            assert ok.status_code == 200 and ok.json()["choices"][0]["message"]["content"] == "api ok", ok.text
-            assert (await c2.post("/v1/chat/completions", json=body, headers={"authorization": "Bearer wrong"})).status_code == 401
-            assert (await c2.post("/api/chat", json=body, headers={"authorization": "Bearer test-pass-123", "origin": "https://evil.example"})).status_code == 403
-    finally:
-        A.PASSWORD = ""
-    async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as c:
-        assert (await c.get("/", headers={"host": "free-ai.onrender.com"})).status_code == 403
-        assert (await c.get("/api/status", headers={"host": "127.0.0.1:9999"})).status_code == 403
-    print("ok  password gate protects cloud/tunnel access; cookie and Bearer login work, cross-site origins stay blocked")
+            for _ in range(2):
+                r = await bob.post("/api/chat", json=body)
+                assert r.status_code == 200 and "bob reply" in r.text, r.text
+            r = await bob.post("/api/chat", json=body)
+            assert r.status_code == 429 and "Daily limit reached" in r.json()["detail"], r.text
+            r = await bob.post("/v1/chat/completions", json=body)
+            assert r.status_code == 429 and r.json()["error"]["type"] == "rate_limit", r.text
+            assert (await bob.get("/api/me")).json()["used_today"] == 2
+            r = await adm.post("/api/chat", json=body)
+            assert r.status_code == 200 and "bob reply" in r.text, "the admin has no daily limit"
+
+            r = await adm.patch("/api/users/bob", json={"daily_limit": 5})
+            assert r.status_code == 200 and r.json()["user"]["daily_limit"] == 5
+            r = await adm.patch("/api/users/bob", json={"password": "new-bob-pass-456"})
+            assert r.status_code == 200 and r.json()["user"]["daily_limit"] == 5
+
+        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as fresh:
+            assert (await fresh.post("/api/login", json={"username": "bob", "password": "bob-pass-123"})).status_code == 401
+            assert (await fresh.post("/api/login", json={"username": "bob", "password": "new-bob-pass-456"})).status_code == 200
+            assert (await fresh.get("/api/me")).json()["username"] == "bob"
+
+        reset(ovh=lambda: sse("basic ok"))
+        basic = "Basic " + base64.b64encode(b"bob:new-bob-pass-456").decode()
+        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as bc:
+            r = await bc.post("/v1/chat/completions", json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+                              headers={"authorization": basic})
+            assert r.status_code == 200 and r.json()["choices"][0]["message"]["content"] == "basic ok", r.text
+            r = await bc.post("/v1/chat/completions", json={"model": "auto", "messages": [{"role": "user", "content": "hi"}]},
+                              headers={"authorization": "Bearer wrong"})
+            assert r.status_code == 401
+
+        A.KEYS_FILE.write_text(json.dumps({"gemini": "k", "groq": "k"}))
+        reset(gemini=lambda: httpx.Response(429, headers={"retry-after": "3600"}), groq=lambda: sse("ok"))
+        um = [{"role": "user", "content": "hi"}]
+        ev = [e async for e in A.route(um, "auto", user="alice")]
+        assert text(ev) == "ok" and CALLS == ["gemini/gemini-flash-latest", "groq/openai/gpt-oss-120b"], CALLS
+        assert "gemini/gemini-flash-latest" not in A.cooldown, "a per-user limit must not pause the model for everyone"
+        CALLS.clear()
+        ev = [e async for e in A.route(um, "auto", user="alice")]
+        assert text(ev) == "ok" and CALLS == ["groq/openai/gpt-oss-120b"], CALLS
+        CALLS.clear()
+        ev = [e async for e in A.route(um, "auto", user="bob")]
+        assert text(ev) == "ok" and CALLS == ["gemini/gemini-flash-latest", "groq/openai/gpt-oss-120b"], CALLS
+
+        r = await adm.post("/api/users", json={"username": "temp", "password": "temp-pass-123"})
+        assert r.status_code == 200
+        temp_token = r.json()["user"]["api_token"]
+        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as tc:
+            tc.headers.update(auth_header(temp_token))
+            assert (await tc.put("/api/chats/t1", json={"title": "Temp", "messages": []})).status_code == 200
+            assert (await tc.post("/api/upload", json={"name": "t.txt", "data": base64.b64encode(b"t").decode()})).status_code == 200
+        assert (await adm.delete("/api/users/temp")).status_code == 200
+        assert not A.user_dir("temp").exists() and "temp" not in A.load_users()
+        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as gone:
+            gone.headers.update(auth_header(temp_token))
+            assert (await gone.get("/api/me")).status_code == 401
+        r = await adm.post("/api/users", json={"username": "temp", "password": "temp-pass-456", "daily_limit": 0})
+        assert r.status_code == 200
+        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as tc2:
+            tc2.headers.update(auth_header(r.json()["user"]["api_token"]))
+            assert (await tc2.get("/api/chats")).json()["chats"] == []
+            assert not (A.workspace_for("temp") / "uploads" / "t.txt").exists()
+        r = await adm.post("/api/keys", json={"provider": "groq", "key": "k2"})
+        assert r.status_code == 200 and A.load_keys()["groq"] == "k2"
+    print("ok  accounts are isolated: private chats, files, quotas, cooldown state and admin-only controls")
 
 
 asyncio.run(main())

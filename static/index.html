@@ -14,7 +14,9 @@ aside{width:240px;border-right:1px solid var(--line);padding:14px;display:flex;f
 .chat button:first-child{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat.on{background:var(--panel);border-radius:8px}.chat.on button:first-child{color:var(--ink)}
 main{flex:1;min-width:0;display:flex;flex-direction:column}header{padding:12px 20px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;max-width:100%}
-#cwd{flex:1;min-width:160px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+#userbox{border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:8px}
+#who{font-size:13px;line-height:1.4;color:var(--soft);overflow-wrap:anywhere}
+.userbtns{display:flex;gap:8px}.userbtns button{flex:1;min-width:0}
 .tog{display:inline-flex;align-items:center;gap:5px;font-size:14px;color:var(--soft);white-space:nowrap}.tog input{margin:0;accent-color:var(--accent)}
 #menu{display:none;padding:6px 9px;line-height:1;align-items:center}#menu svg,#attach svg{display:block}
 #backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:15}
@@ -35,8 +37,14 @@ form#f{max-width:800px;width:100%;margin:0 auto;padding:0 20px 20px}
 #files{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 textarea{flex:1;resize:none;max-height:200px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 #attach{flex:none;padding:8px 10px;line-height:1;display:inline-flex;align-items:center}
-dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:min(600px,94vw);padding:22px}dialog h2{margin:0 0 6px;font-size:20px}
-.prov{border-top:1px solid var(--line);padding:12px 0}.prov form{display:flex;gap:8px;margin-top:6px}.prov input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}a{color:var(--accent)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:min(600px,94vw);max-height:92dvh;overflow:auto;padding:22px}dialog h2{margin:0 0 6px;font-size:20px}
+.setsec{border-top:1px solid var(--line);padding:12px 0}.setsec h3{margin:0 0 6px;font-size:16px}
+.setsec form{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.setsec input,.setsec .tok{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--ink)}
+.tok{width:100%;margin-top:6px;font:13px Consolas,monospace}
+.usr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.usr .uinfo{flex:1 1 100%;font-size:14px}
+.usr input{flex:0 0 96px;width:96px}
+.prov{border-top:1px solid var(--line);padding:12px 0}.prov:first-child{border-top:0}.prov form{display:flex;gap:8px;margin-top:6px}.prov input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}a{color:var(--accent)}
 @media(max-width:700px){
  body{display:block}
  aside{position:fixed;inset:0 auto 0 0;width:min(82vw,300px);z-index:20;background:var(--panel);transform:translateX(-105%);transition:transform .2s;visibility:hidden}
@@ -46,7 +54,6 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);c
  main{height:100dvh}
  header{padding:10px 12px;gap:6px}
  header select{flex:1 1 auto;min-width:0}
- #cwd{flex:1 1 100%;min-width:0;order:9}
  .tog{font-size:13px}
  #log{padding:14px 12px}
  .msg,.step{max-width:none}
@@ -58,23 +65,36 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);c
 }
 </style></head><body>
 <div id="backdrop"></div>
-<aside><button class="main" id="new">New chat</button><div id="chats"></div><button id="open">Settings</button></aside>
+<aside><button class="main" id="new">New chat</button><div id="chats"></div>
+<div id="userbox"><div id="who"></div><div class="userbtns"><button id="open">Settings</button><button id="logout">Log out</button></div></div></aside>
 <main><header><button id="menu" aria-label="Chats" title="Chats"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button><select id="model" aria-label="Model"></select>
 <label class="tog"><input type="checkbox" id="agent"> Agent</label>
-<input id="cwd" placeholder="Workspace folder" title="Folder the agent works in. Leave empty for this app's folder." aria-label="Workspace folder" spellcheck="false" hidden>
 <label class="tog" id="askwrap" hidden><input type="checkbox" id="ask"> Ask before changes</label></header>
 <div id="log" aria-live="polite"></div>
 <form id="f"><div id="files" hidden></div><div class="compose">
 <button type="button" id="attach" aria-label="Attach files" title="Attach files"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.83l8.49-8.48"/></svg></button>
 <input type="file" id="file" multiple hidden>
 <textarea id="in" rows="1" placeholder="Ask anything" aria-label="Message"></textarea><button class="main" id="send">Send</button></div></form></main>
-<dialog id="dlg"><h2>Settings</h2><p class="note">Keys are optional. The app works without any, and each free key you add gives it more models to switch between. Keys are saved only on this PC. Image attachments need a key for a model that can see images (Gemini or OpenRouter).</p><p class="note" id="phone"></p><div id="provs"></div><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="dlg"><h2>Settings</h2>
+<div class="setsec"><h3>Account</h3><div id="acct" class="note"></div><p class="note">API token for OpenAI-compatible tools: send it as <code>Authorization: Bearer &lt;token&gt;</code> to this server's <code>/v1</code> endpoint. Keep it private.</p><input id="token" class="tok" readonly aria-label="API token"><div class="userbtns" style="margin-top:8px"><button type="button" id="copy">Copy API token</button><button type="button" id="logout2">Log out</button></div></div>
+<div class="setsec" id="usec" hidden><h3>People</h3><p class="note">Everyone has their own chats, files, model cooldowns and daily request quota (0 = unlimited). Each new person logs in with their username and password.</p><div id="users"></div>
+<form id="adduser"><input id="nu" placeholder="Username" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="New username"><input id="np" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="New password"><input id="nl" type="number" min="0" max="100000" placeholder="Daily limit" aria-label="Daily request limit"><button class="main">Add person</button></form><div id="uerr" class="note err"></div></div>
+<div class="setsec" id="ksec"><h3>Model keys</h3><p class="note">Keys are shared by everyone on this server. They are optional: the app works without any, and each free key you add gives it more models to switch between. Image attachments need a key for a model that can see images (Gemini or OpenRouter).</p><div id="notadmin" class="note" hidden>Only the admin can change model keys.</div><div id="provs"></div></div>
+<p class="note" id="phone"></p><form method="dialog"><button>Close</button></form></dialog>
 <script>
 const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
-const _fetch=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _fetch(...a);if(r.status===401&&!String(a[0]).includes('/api/login')){location.reload();throw Error('login required')}return r};
-let chats=[];try{chats=JSON.parse(localStorage.chats||'[]')}catch{}
+const _fetch=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _fetch(...a);if(r.status===401&&!String(a[0]).includes('/api/login')&&!String(a[0]).includes('/api/setup')){location.reload();throw Error('login required')}return r};
+let chats=[],me=null;
 let cur=null,ctl=null,agentPref=localStorage.agent==='1',askPref=localStorage.ask!=='0',pending=[],sending=false;
-const save=()=>{try{localStorage.chats=JSON.stringify(chats)}catch{}};
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const saving={};
+function saveChat(c){if(!c||!c.id)return Promise.resolve();
+ const body=JSON.stringify({title:c.title||'New chat',agent:!!c.agent,messages:c.messages});
+ const run=()=>fetch('/api/chats/'+encodeURIComponent(c.id),{method:'PUT',headers:{'Content-Type':'application/json'},body}).catch(()=>{});
+ saving[c.id]=(saving[c.id]||Promise.resolve()).then(run);return saving[c.id]}
+const save=()=>{for(const c of chats)saveChat(c)};
+function dropChat(c){chats=chats.filter(k=>k!==c);if(cur===c)cur=null;
+ const p=saving[c.id]||Promise.resolve();saving[c.id]=p.then(()=>fetch('/api/chats/'+encodeURIComponent(c.id),{method:'DELETE'}).catch(()=>{}))}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const strip=s=>{s=String(s||'');if(!/^\s* thinking/.test(s))return s;const i=s.indexOf('</think>');return i<0?'':s.slice(i+8).trimStart()};
 const inline=s=>esc(s).split(/(`[^`\n]+`)/).map((p,i)=>i%2?'<code>'+p.slice(1,-1)+'</code>':p.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')).join('');
@@ -85,8 +105,7 @@ const md=s=>s.split(/```/).map((p,i)=>i%2?'<pre><code>'+esc(p.replace(/^[\w+#.-]
 const fmtSize=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
 const closeNav=()=>document.body.classList.remove('nav');
 $('menu').onclick=()=>document.body.classList.add('nav');$('backdrop').onclick=closeNav;
-$('cwd').value=localStorage.cwd||'';$('ask').checked=askPref;
-$('cwd').oninput=e=>{try{localStorage.cwd=e.target.value}catch{}};
+$('ask').checked=askPref;
 $('ask').onchange=e=>{askPref=e.target.checked;try{localStorage.ask=askPref?'1':'0'}catch{}};
 $('agent').onchange=e=>{if(e.target.disabled)return;agentPref=e.target.checked;try{localStorage.agent=agentPref?'1':'0'}catch{}syncMode();$('in').focus()};
 $('attach').onclick=()=>$('file').click();
@@ -96,7 +115,7 @@ function addFiles(list){for(const f of list){if(f.size>20*1024*1024){alert(f.nam
 function drawFiles(){const box=$('files');box.hidden=!pending.length;
  box.replaceChildren(...pending.map((f,i)=>{const c=el('span','att'),b=el('button','','×');b.type='button';b.setAttribute('aria-label','Remove '+f.name);b.onclick=()=>{pending.splice(i,1);drawFiles()};c.append(el('span','',f.name+' · '+fmtSize(f.size)),b);return c}))}
 function syncMode(){const on=cur?!!cur.agent:agentPref,a=$('agent');a.checked=on;a.disabled=!!(cur&&cur.messages.length);
- $('cwd').hidden=$('askwrap').hidden=!on;$('in').placeholder=on?'Describe a task for the agent':'Ask anything'}
+ $('askwrap').hidden=!on;$('in').placeholder=on?'Describe a task for the agent':'Ask anything'}
 function preview(name,raw){let a={};try{a=JSON.parse(raw||'{}')}catch{}const v=a.command??a.path??a.pattern??'';return String(v||raw||'').replace(/\s+/g,' ').slice(0,100)}
 function toolView(name,raw,output,live){const d=el('div','step'),det=el('details'),sum=el('summary'),pre=el('pre','tout');
  sum.append(el('code','',name),' ',el('span','targ',preview(name,raw)));pre.textContent=output==null?'…':output;
@@ -116,10 +135,11 @@ function draw(){const L=$('log'),steps={};L.replaceChildren();
   if(m.role=='assistant'&&!strip(m.content||'').trim())continue;
   L.append(msgEl(m).d)}}
  else L.append(el('div','msg note','Your message goes to the best free model available. If it hits a limit, the next one takes over.'));
- $('chats').replaceChildren(...chats.map(c=>{const r=el('div','chat'+(c==cur?' on':'')),a=el('button','',c.title),x=el('button','','×');x.setAttribute('aria-label','Delete chat');
-  a.onclick=()=>{if(!ctl){cur=c;closeNav();draw()}};x.onclick=()=>{if(ctl)return;chats=chats.filter(k=>k!=c);if(cur==c)cur=null;save();draw()};r.append(a,x);return r}));
+ $('chats').replaceChildren(...chats.map(c=>{const r=el('div','chat'+(c===cur?' on':'')),a=el('button','',c.title),x=el('button','','×');x.setAttribute('aria-label','Delete chat');
+  a.onclick=()=>{if(!ctl){cur=c;closeNav();draw()}};x.onclick=()=>{if(ctl)return;dropChat(c);draw()};r.append(a,x);return r}));
  syncMode();L.scrollTop=1e9}
-async function status(){const s=await(await fetch('/api/status')).json(),m=$('model'),v=m.value||'auto';
+async function status(){const [sr,mr]=await Promise.all([fetch('/api/status'),fetch('/api/me')]),s=await sr.json(),m=$('model'),v=m.value||'auto';
+ if(mr.ok){me=await mr.json();drawWho()}
  m.replaceChildren(new Option('Auto: best free model','auto'),new Option('Only this PC (private, unlimited)','local'));
  for(const p of s)if(p.models.length){const g=el('optgroup');g.label=p.name;p.models.forEach(x=>g.append(new Option(x.id.slice(p.id.length+1)+(x.resting?' (resting)':''),x.id)));m.append(g)}
  m.value=v;if(m.selectedIndex<0)m.value='auto';
@@ -129,22 +149,61 @@ async function status(){const s=await(await fetch('/api/status')).json(),m=$('mo
    f.append(i,el('button','','Save'));f.onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:p.id,key:i.value})});
    if(!r.ok)return alert((await r.json()).detail);status()};d.append(f)}return d}));return s}
 async function showInfo(){try{const i=await(await fetch('/api/info')).json();$('phone').textContent=i.urls&&i.urls.length?'Open on your phone: '+i.urls.join('  ·  '):''}catch{}}
-async function uploadOne(file,workspace){const data=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error||Error('could not read file'));r.readAsDataURL(file)});
- const r=await fetch('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:file.name,data:String(data).split(',').pop(),workspace})});
+function drawWho(){if(!me)return;
+ const adm=me.role==='admin',lim=me.daily_limit?me.used_today+' / '+me.daily_limit+' requests today':me.used_today+' requests today';
+ $('who').textContent=me.username+(adm?' · admin':'')+' · '+lim;
+ $('acct').replaceChildren(el('div','',me.username+(adm?' (admin)':'')),el('div','','Today: '+(me.daily_limit?'used '+me.used_today+' of '+me.daily_limit+' requests':'used '+me.used_today+' requests (no daily limit)')));
+ if($('token').value!==(me.api_token||''))$('token').value=me.api_token||'';
+ $('usec').hidden=!adm;$('provs').hidden=!adm;$('notadmin').hidden=adm}
+const detailMsg=async(r,d)=>{let m=d;try{const j=await r.json();m=Array.isArray(j.detail)?(j.detail[0]&&j.detail[0].msg)||m:j.detail||m}catch{}return m};
+async function loadUsers(){if(!me||me.role!=='admin')return;
+ let users=[];try{const r=await fetch('/api/users');if(r.ok)users=(await r.json()).users||[]}catch{}
+ const box=$('users');box.replaceChildren();
+ if(!users.length)box.append(el('div','note','No accounts yet.'));
+ for(const u of users){
+  const row=el('div','usr'),info=el('div','uinfo');
+  info.append(el('b','',u.username),' · '+(u.role==='admin'?'admin':'user')+' · used '+u.used_today+' today');
+  const lim=el('input');lim.type='number';lim.min='0';lim.max='100000';lim.value=u.daily_limit;lim.title='Daily request limit (0 = unlimited)';lim.setAttribute('aria-label','Daily limit for '+u.username);
+  const sb=el('button','','Save limit');sb.type='button';
+  sb.onclick=async()=>{const r=await fetch('/api/users/'+encodeURIComponent(u.username),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({daily_limit:lim.value})});
+   if(!r.ok)return alert(await detailMsg(r,'Could not save'));loadUsers();status()};
+  row.append(info,lim,sb);
+  if(u.username!==me.username){
+   const pb=el('button','','Reset password');pb.type='button';
+   pb.onclick=async()=>{const pw=prompt('New password for '+u.username+' (at least 8 characters):');if(!pw)return;
+    const r=await fetch('/api/users/'+encodeURIComponent(u.username),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
+    if(!r.ok)return alert(await detailMsg(r,'Could not change password'));alert('Password changed for '+u.username+'. Their other devices were signed out.');loadUsers()};
+   const db=el('button','','Delete');db.type='button';
+   db.onclick=async()=>{if(!confirm('Delete '+u.username+'? Their chats, files and usage are removed for good.'))return;
+    const r=await fetch('/api/users/'+encodeURIComponent(u.username),{method:'DELETE'});
+    if(!r.ok)return alert(await detailMsg(r,'Could not delete'));loadUsers()};
+   row.append(pb,db)}
+  box.append(row)}}
+async function doLogout(){try{await fetch('/api/logout',{method:'POST'})}catch{}location.reload()}
+$('logout').onclick=doLogout;
+$('logout2').onclick=()=>{$('dlg').close();doLogout()};
+$('copy').onclick=async()=>{const t=$('token');t.select();try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(t.value);else document.execCommand('copy');$('copy').textContent='Copied'}catch{$('copy').textContent='Select and copy'}};
+$('adduser').onsubmit=async e=>{e.preventDefault();$('uerr').textContent='';
+ const body={username:$('nu').value.trim(),password:$('np').value},lim=$('nl').value.trim();
+ if(lim!=='')body.daily_limit=Number(lim);
+ const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!r.ok){$('uerr').textContent=await detailMsg(r,'Could not add person');return}
+ $('nu').value='';$('np').value='';$('nl').value='';loadUsers();status()};
+async function uploadOne(file){const data=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error||Error('could not read file'));r.readAsDataURL(file)});
+ const r=await fetch('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:file.name,data:String(data).split(',').pop()})});
  if(!r.ok){let m='upload failed';try{m=(await r.json()).detail||m}catch{}throw Error(m)}
  return await r.json()}
 async function runChat(chat,t){const L=$('log'),{d,b,n}=msgEl({role:'assistant',content:''});n.textContent='Thinking…';L.append(d);L.scrollTop=1e9;
- let out='',model='',sw=[],err='';ctl=new AbortController();$('send').textContent='Stop';
+ let out='',model='',sw=[],err='',refused=false;ctl=new AbortController();$('send').textContent='Stop';
  const on=e=>{if(e.type=='text')out+=e.text;if(e.type=='reset')out='';if(e.type=='model')model=e.model;if(e.type=='switch')sw.push(e.model+': '+e.reason);if(e.type=='error')err=e.message;
   const low=L.scrollHeight-L.scrollTop-L.clientHeight<80;b.innerHTML=md(strip(out));n.textContent=(model||'Thinking…')+(sw.length?' · switched after '+sw.join('; '):'');if(low)L.scrollTop=1e9};
  const hist=chat.messages.map(m=>{const x={role:m.role,content:strip(m.content)};if(m.attachments)x.attachments=m.attachments;return x});
  try{const r=await fetch('/api/chat',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model:$('model').value,messages:hist})});
-  if(!r.ok)throw Error();const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+  if(!r.ok){refused=true;throw Error(await detailMsg(r,'The server refused the request.'))}const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
   for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const l=buf.split('\n');buf=l.pop();l.filter(Boolean).forEach(x=>on(JSON.parse(x)))}
- }catch(e){if(e.name!='AbortError')err='Lost connection to the Free AI server. Is its window still open?';else if(!out)n.textContent='Stopped'}
- if(err){n.textContent=err;n.className='note err'}
+ }catch(e){if(e.name=='AbortError'){if(!out)n.textContent='Stopped'}else err=refused?e.message:'Lost connection to the Free AI server. Is its window still open?'}
  if(out&&!err)chat.messages.push({role:'assistant',content:out,model});
- else{chat.messages.pop();$('in').value=t;if(!chat.messages.length){chats=chats.filter(c=>c!=chat);cur=null}}
+ else{chat.messages.pop();$('in').value=t;if(!chat.messages.length)dropChat(chat);save();draw();if(err){$('log').append(el('div','msg note err',err));$('log').scrollTop=1e9}}
  ctl=null;$('send').textContent='Send';save();status()}
 async function runAgent(chat,t){const L=$('log'),live={b:null,steps:{}},note=el('div','msg note','Agent is thinking…');L.append(note);L.scrollTop=1e9;
  let model='',err='',transcript=null;ctl=new AbortController();$('send').textContent='Stop';
@@ -163,23 +222,21 @@ async function runAgent(chat,t){const L=$('log'),live={b:null,steps:{}},note=el(
   else if(e.type=='error'){err=e.message;if(e.messages)transcript=e.messages}
   if(low)L.scrollTop=1e9};
  const hist=chat.messages.map(m=>{const x={role:m.role,content:strip(m.content||'')};if(m.tool_calls)x.tool_calls=m.tool_calls;if(m.name)x.name=m.name;if(m.tool_call_id)x.tool_call_id=m.tool_call_id;if(m.attachments)x.attachments=m.attachments;return x});
- try{const r=await fetch('/api/agent',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model:$('model').value,workspace:$('cwd').value.trim(),auto:!$('ask').checked,messages:hist})});
+ try{const r=await fetch('/api/agent',{method:'POST',signal:ctl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model:$('model').value,auto:!$('ask').checked,messages:hist})});
   if(!r.ok){let m='';try{m=(await r.json()).detail||''}catch{}throw Error(m||'The server refused the request.')}
   const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
   for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const l=buf.split('\n');buf=l.pop();l.filter(Boolean).forEach(x=>on(JSON.parse(x)))}
  }catch(e){if(e.name=='AbortError'){if(!transcript)err='Stopped'}else err=e.message||'Lost connection to the Free AI server. Is its window still open?'}
  ctl=null;$('send').textContent='Send';
  if(transcript&&transcript.length){chat.messages.push(...transcript);save();draw();if(err){$('log').append(el('div','msg note err',err));$('log').scrollTop=1e9}status();return}
- chat.messages.pop();$('in').value=t;if(!chat.messages.length){chats=chats.filter(c=>c!=chat);cur=null}
- save();draw();if(err){$('log').append(el('div','msg note err',err));$('log').scrollTop=1e9}status()}
+ chat.messages.pop();$('in').value=t;if(!chat.messages.length)dropChat(chat);save();draw();if(err){$('log').append(el('div','msg note err',err));$('log').scrollTop=1e9}status()}
 async function send(){if(ctl||sending)return;const t=$('in').value.trim(),files=pending.slice();if(!t&&!files.length)return;sending=true;
  try{
-  const agentNow=$('agent').checked,ws=agentNow?$('cwd').value.trim():'';
   let atts=[];
-  if(files.length){$('send').textContent='Attaching…';try{for(const f of files)atts.push(await uploadOne(f,ws))}catch(e){alert('Could not attach file: '+e.message);return}
+  if(files.length){$('send').textContent='Attaching…';try{for(const f of files)atts.push(await uploadOne(f))}catch(e){alert('Could not attach file: '+e.message);return}
    $('send').textContent='Send'}
   $('in').value='';$('in').style.height='';pending=[];drawFiles();
-  if(!cur){cur={title:(t||atts[0].name).slice(0,50),messages:[],agent:$('agent').checked};chats.unshift(cur)}
+  if(!cur){cur={id:newId(),title:(t||atts[0].name).slice(0,50),messages:[],agent:$('agent').checked};chats.unshift(cur);saveChat(cur)}
   const chat=cur,msg={role:'user',content:t};if(atts.length){msg.display=t;msg.attachments=atts}
   chat.messages.push(msg);save();draw();sending=false;
   if(chat.agent)return runAgent(chat,t);return runChat(chat,t)
@@ -187,6 +244,23 @@ async function send(){if(ctl||sending)return;const t=$('in').value.trim(),files=
 $('f').onsubmit=e=>{e.preventDefault();ctl?ctl.abort():send()};
 $('in').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};
 $('in').oninput=e=>{e.target.style.height='auto';e.target.style.height=e.target.scrollHeight+'px'};
-$('new').onclick=()=>{if(!ctl){cur=null;closeNav();draw();$('in').focus()}};$('open').onclick=()=>{closeNav();$('dlg').showModal();status();showInfo()};
-draw();status().then(s=>{if(!s.some(p=>p.models.length))$('dlg').showModal();showInfo()});
+$('new').onclick=()=>{if(!ctl){cur=null;closeNav();draw();$('in').focus()}};
+$('open').onclick=()=>{closeNav();$('dlg').showModal();status();showInfo();loadUsers()};
+async function boot(){
+ try{
+  const [mr,cr]=await Promise.all([fetch('/api/me'),fetch('/api/chats')]);
+  if(mr.ok)me=await mr.json();
+  if(cr.ok){const d=await cr.json();chats=(d.chats||[]).filter(c=>c&&c.id).map(c=>({id:c.id,title:c.title||'New chat',agent:!!c.agent,messages:Array.isArray(c.messages)?c.messages:[]}))}
+  if(me)drawWho();
+  let old=[];try{old=JSON.parse(localStorage.chats||'[]')}catch{}
+  if(Array.isArray(old)&&old.length){
+   if(!chats.length){chats=old.filter(c=>c&&Array.isArray(c.messages)&&c.messages.length).map(c=>({id:newId(),title:String(c.title||'New chat').slice(0,120),agent:!!c.agent,messages:c.messages}));await Promise.all(chats.map(saveChat))}
+   try{localStorage.removeItem('chats')}catch{}}
+  draw();
+  const s=await status();
+  if(!s.some(p=>p.models.length))$('dlg').showModal();
+  showInfo();
+ }catch(e){draw()}
+}
+boot();
 </script></body></html>

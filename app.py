@@ -4,7 +4,6 @@ import base64
 import fnmatch
 import glob
 import hashlib
-import hmac
 import json
 import locale
 import mimetypes
@@ -12,6 +11,7 @@ import os
 import platform
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import threading
@@ -28,10 +28,14 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 
 ROOT = Path(__file__).parent
 KEYS_FILE = Path(os.environ.get("FREE_AI_KEYS", ROOT / "keys.json"))
+DATA_DIR = Path(os.environ.get("FREE_AI_DATA", ROOT / "data"))
+USERS_FILE = DATA_DIR / "users.json"
+SESSIONS_FILE = DATA_DIR / "sessions.json"
 PORT = int(os.environ.get("FREE_AI_PORT") or os.environ.get("PORT") or "8766")
 HOST = os.environ.get("FREE_AI_HOST", "0.0.0.0")  # listens on the local network so phones on the same Wi-Fi can connect
-# Empty = private to this PC/Wi-Fi. Set = require this password, and allow the app behind a tunnel or cloud host.
-PASSWORD = os.environ.get("FREE_AI_PASSWORD", "")
+DEFAULT_LIMIT = int(os.environ.get("FREE_AI_DEFAULT_LIMIT", "100"))  # new users' daily request quota (0 = unlimited)
+SESSION_DAYS = 30
+USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,31}$")
 MODEL_TTL = 1800
 UPLOAD_MAX = 20 * 1024 * 1024
 MAX_ATTACH_CHARS = 40000
@@ -63,14 +67,15 @@ NOT_CHAT = re.compile(r"whisper|tts|guard|embed|image|audio|live|ocr|moderation|
 
 app = FastAPI()
 model_cache = {}   # provider -> (fetched_at, [ids])
-cooldown = {}      # "provider" or "provider/model" -> (until, reason)
-strikes = {}       # same keys -> consecutive rate limits
+cooldown = {}      # default (no-user) state: "provider" or "provider/model" -> (until, reason)
+strikes = {}       # default state: same keys -> consecutive rate limits
+user_states = {}   # username -> {"cooldown": {...}, "strikes": {...}}
 
 
 class Failure(Exception):
-    def __init__(self, reason, seconds=0, whole_provider=False):
+    def __init__(self, reason, seconds=0, whole_provider=False, shared=False):
         super().__init__(reason)
-        self.reason, self.seconds, self.whole_provider = reason, seconds, whole_provider
+        self.reason, self.seconds, self.whole_provider, self.shared = reason, seconds, whole_provider, shared
 
 
 def lan_ips():
@@ -111,10 +116,10 @@ def origin_ok(value):
     return any(o == f"http://{h}:{PORT}" for h in ALLOWED_NAMES)
 
 
-LOGIN_HTML = """<!DOCTYPE html>
+AUTH_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#161a19" media="(prefers-color-scheme:dark)"><meta name="theme-color" content="#f7f8f7" media="(prefers-color-scheme:light)">
-<title>Free AI - Sign in</title><style>
+<title>Free AI</title><style>
 :root{color-scheme:light dark;--bg:light-dark(#f7f8f7,#161a19);--panel:light-dark(#fff,#1f2523);--ink:light-dark(#1b2421,#e6ecea);--soft:light-dark(#5b6864,#9aa8a3);--line:light-dark(#dbe1de,#323b38);--accent:light-dark(#0b6b57,#5cc9ad);--on:light-dark(#fff,#0c1f1a);--bad:light-dark(#a8321f,#f0937f)}
 *{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif;padding:20px}
 form{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:26px;width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
@@ -122,42 +127,215 @@ h1{margin:0;font-size:22px}p{margin:0;color:var(--soft);font-size:14px}
 input{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
 button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on);cursor:pointer}
 button:disabled{opacity:.6}#err{color:var(--bad);font-size:14px;min-height:1.2em}
-</style></head><body><form id="f"><h1>Free AI</h1><p>This server is password protected. Enter the password to continue.</p>
-<input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus aria-label="Password">
-<button id="b" type="submit">Unlock</button><div id="err" role="alert"></div></form>
+</style></head><body><form id="f"><h1 id="h">Free AI</h1><p id="p"></p>
+<input id="user" autocomplete="username" placeholder="Username" autofocus autocapitalize="none" spellcheck="false" aria-label="Username">
+<input id="pw" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+<input id="pw2" type="password" autocomplete="new-password" placeholder="Confirm password" aria-label="Confirm password" hidden>
+<button id="b" type="submit">Log in</button><div id="err" role="alert"></div></form>
 <script>
-const f=document.getElementById('f'),pw=document.getElementById('pw'),b=document.getElementById('b'),err=document.getElementById('err');
-f.onsubmit=async e=>{e.preventDefault();if(!pw.value)return;b.disabled=true;err.textContent='';
- try{const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw.value})});
-  if(r.ok){location.reload();return}let m='Wrong password';try{m=(await r.json()).detail||m}catch{}err.textContent=m}
+const MODE="__MODE__",f=document.getElementById('f'),u=document.getElementById('user'),pw=document.getElementById('pw'),pw2=document.getElementById('pw2'),b=document.getElementById('b'),err=document.getElementById('err');
+if(MODE==='setup'){document.getElementById('h').textContent='Set up Free AI';document.getElementById('p').textContent='No accounts exist yet. Create the admin account; you can add other people later in Settings.';pw2.hidden=false;pw.autocomplete='new-password';b.textContent='Create admin account'}
+else{document.getElementById('p').textContent='Log in to your account.'}
+f.onsubmit=async e=>{e.preventDefault();err.textContent='';if(!u.value.trim()||!pw.value)return;if(MODE==='setup'&&pw.value!==pw2.value){err.textContent='Passwords do not match';return}
+ b.disabled=true;try{const r=await fetch(MODE==='setup'?'/api/setup':'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u.value.trim(),password:pw.value})});
+ if(r.ok){location.reload();return}let m='Something went wrong';try{m=(await r.json()).detail||m}catch{}if(Array.isArray(m))m=m[0].msg||'Invalid input';err.textContent=m}
  catch{err.textContent='Could not reach the server. Is it still running?'}b.disabled=false;pw.select()};
 </script></body></html>"""
 
+
+def auth_page(mode):
+    return HTMLResponse(AUTH_HTML.replace("__MODE__", mode))
+
+
 SESSION_COOKIE = "freeai_session"
-SESSION_KEY = secrets.token_bytes(32)
+DATA_LOCK = threading.RLock()
+USAGE_LOCK = threading.RLock()
 login_fails = {}  # ip -> (failed attempts, window start)
 
 
-def session_token():
-    return hmac.new(SESSION_KEY, PASSWORD.encode(), hashlib.sha256).hexdigest()
+def load_json(path, default):
+    try:
+        return json.loads(Path(path).read_text("utf-8"))
+    except (OSError, ValueError):
+        return default
 
 
-def authed(request):
-    if not PASSWORD:
-        return True
+def save_json(path, obj):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2), "utf-8")
+    os.replace(tmp, path)
+
+
+def load_users():
+    with DATA_LOCK:
+        data = load_json(USERS_FILE, {})
+        return data if isinstance(data, dict) else {}
+
+
+def save_users(users):
+    with DATA_LOCK:
+        save_json(USERS_FILE, users)
+
+
+_loaded_sessions = load_json(SESSIONS_FILE, {})
+SESSIONS = _loaded_sessions if isinstance(_loaded_sessions, dict) else {}
+
+
+def save_sessions():
+    with DATA_LOCK:
+        save_json(SESSIONS_FILE, SESSIONS)
+
+
+def clean_username(name):
+    return str(name or "").strip().lower()
+
+
+def valid_username(name):
+    name = clean_username(name)
+    if not USERNAME_RE.fullmatch(name):
+        raise HTTPException(400, "Username must be 2-32 characters: letters, numbers, dot, dash or underscore.")
+    return name
+
+
+def valid_password(password):
+    if not isinstance(password, str) or len(password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters.")
+    if len(password) > 200:
+        raise HTTPException(400, "Password is too long.")
+    return password
+
+
+def parse_limit(value):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Daily limit must be a whole number (0 = unlimited).")
+    if n < 0 or n > 100000:
+        raise HTTPException(400, "Daily limit must be between 0 and 100000.")
+    return n
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    return salt.hex(), hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000).hex()
+
+
+def check_password(user, password):
+    try:
+        salt, expect = bytes.fromhex(user["salt"]), user["hash"]
+    except (KeyError, ValueError, TypeError):
+        return False
+    got = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000).hex()
+    return secrets.compare_digest(got, expect)
+
+
+def new_user_record(name, password, role="user", limit=0):
+    salt, digest = hash_password(password)
+    return {"name": name, "role": role, "salt": salt, "hash": digest, "daily_limit": limit,
+            "api_token": secrets.token_urlsafe(24), "created": time.time()}
+
+
+def user_dir(name):
+    return DATA_DIR / "users" / name
+
+
+def workspace_for(name):
+    ws = user_dir(name) / "workspace"
+    ws.mkdir(parents=True, exist_ok=True)
+    return ws
+
+
+def new_session(name):
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    SESSIONS[token] = {"user": name, "exp": now + SESSION_DAYS * 86400}
+    for t in [t for t, s in SESSIONS.items() if s.get("exp", 0) < now]:
+        SESSIONS.pop(t, None)
+    save_sessions()
+    return token
+
+
+def login_response(name, request):
+    token = new_session(name)
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https"
+    resp = JSONResponse({"ok": True, "username": name})
+    resp.set_cookie(SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=secure, path="/")
+    return resp
+
+
+def user_by_credentials(username, password):
+    name = clean_username(username)
+    user = load_users().get(name)
+    if user and check_password(user, str(password or "")):
+        return name
+    return None
+
+
+def user_by_token(token):
+    if not token:
+        return None
+    for name, u in load_users().items():
+        t = str(u.get("api_token") or "")
+        if t and secrets.compare_digest(token.encode(), t.encode()):
+            return name
+    return None
+
+
+def current_user(request):
     token = request.cookies.get(SESSION_COOKIE, "")
-    if token and secrets.compare_digest(token.encode(), session_token().encode()):
-        return True
+    if token:
+        sess = SESSIONS.get(token)
+        if sess and sess.get("exp", 0) > time.time():
+            name = sess.get("user")
+            if name in load_users():
+                return name
+        elif sess:
+            SESSIONS.pop(token, None)
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() == "bearer":
-        return secrets.compare_digest(value.strip().encode(), PASSWORD.encode())
+        return user_by_token(value.strip())
     if scheme.lower() == "basic":
         try:
             decoded = base64.b64decode(value.strip()).decode("utf-8")
         except (ValueError, UnicodeDecodeError):
-            return False
-        return ":" in decoded and secrets.compare_digest(decoded.split(":", 1)[1].encode(), PASSWORD.encode())
-    return False
+            return None
+        if ":" in decoded:
+            name, _, pw = decoded.partition(":")
+            return user_by_credentials(name, pw)
+    return None
+
+
+def require_admin(request):
+    name = request.state.user
+    user = load_users().get(name, {})
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Admin only.")
+    return name
+
+
+def load_usage(name):
+    data = load_json(user_dir(name) / "usage.json", {})
+    if not isinstance(data, dict) or data.get("date") != time.strftime("%Y-%m-%d"):
+        data = {"date": time.strftime("%Y-%m-%d"), "used": 0, "total": int(data.get("total", 0)) if isinstance(data, dict) else 0}
+    return data
+
+
+def use_quota(name):
+    """Count one request against the user's daily quota; error when it is used up."""
+    with USAGE_LOCK:
+        user = load_users().get(name)
+        if not user:
+            raise HTTPException(401, "login required")
+        limit = int(user.get("daily_limit") or 0)
+        usage = load_usage(name)
+        if limit and usage["used"] >= limit:
+            raise HTTPException(429, f"Daily limit reached ({limit} requests per day). Try again tomorrow or ask the admin.")
+        usage["used"] += 1
+        usage["total"] = int(usage.get("total", 0)) + 1
+        save_json(user_dir(name) / "usage.json", usage)
+        return usage, limit
 
 
 def same_origin(origin, host):
@@ -168,20 +346,39 @@ def same_origin(origin, host):
     return u.scheme in ("http", "https") and bool(u.netloc) and u.netloc == host.strip().lower()
 
 
+OPEN_PATHS = {"/", "/api/login", "/api/setup", "/favicon.ico"}
+
+
 @app.middleware("http")
 async def gate(request: Request, call_next):
-    """Private on this PC/Wi-Fi by default; with FREE_AI_PASSWORD set, anyone with the password can get in."""
+    """Every account sees only its own data; cross-site browser requests are refused."""
     host = request.headers.get("host", "")
     origin = request.headers.get("origin")
-    if not PASSWORD and not host_ok(host):
-        return JSONResponse({"error": "local access only"}, 403)
     if origin and not (origin_ok(origin) or same_origin(origin, host)):
-        return JSONResponse({"error": "local access only"}, 403)
-    if PASSWORD:
-        path = request.url.path
-        if not (path == "/api/login" or (path == "/" and request.method == "GET")) and not authed(request):
-            return JSONResponse({"error": "login required"}, 401)
+        return JSONResponse({"error": "cross-site request blocked"}, 403)
+    if request.url.path in OPEN_PATHS:
+        return await call_next(request)
+    user = current_user(request)
+    if not user:
+        return JSONResponse({"error": "login required"}, 401)
+    request.state.user = user
     return await call_next(request)
+
+
+@app.post("/api/setup")
+async def setup(request: Request):
+    if load_users():
+        raise HTTPException(400, "Free AI is already set up. Please log in.")
+    body = await request.json()
+    name = valid_username(body.get("username"))
+    pw = valid_password(body.get("password"))
+    users = load_users()
+    if users:
+        raise HTTPException(400, "Free AI is already set up. Please log in.")
+    users[name] = new_user_record(name, pw, role="admin", limit=0)
+    save_users(users)
+    workspace_for(name)
+    return login_response(name, request)
 
 
 @app.post("/api/login")
@@ -191,19 +388,152 @@ async def login(request: Request):
     count, since = login_fails.get(ip, (0, now))
     if now - since > 300:
         count, since = 0, now
-    if count >= 10:
+    if count >= 20:
         raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
     body = await request.json()
-    given = str(body.get("password") or "")
-    if not PASSWORD or not secrets.compare_digest(given.encode(), PASSWORD.encode()):
+    name = user_by_credentials(body.get("username"), body.get("password"))
+    if not name:
         login_fails[ip] = (count + 1, since)
         await asyncio.sleep(0.5)
-        raise HTTPException(401, "Wrong password")
+        raise HTTPException(401, "Wrong username or password.")
     login_fails.pop(ip, None)
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https"
+    return login_response(name, request)
+
+
+@app.post("/api/logout")
+async def logout(request: Request):
+    token = request.cookies.get(SESSION_COOKIE, "")
+    if token:
+        SESSIONS.pop(token, None)
+        save_sessions()
     resp = JSONResponse({"ok": True})
-    resp.set_cookie(SESSION_COOKIE, session_token(), max_age=30 * 24 * 3600, httponly=True, samesite="lax", secure=secure, path="/")
+    resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
+
+
+@app.get("/api/me")
+async def me(request: Request):
+    name = request.state.user
+    user = load_users().get(name, {})
+    usage = load_usage(name)
+    return {"username": name, "role": user.get("role", "user"), "daily_limit": int(user.get("daily_limit") or 0),
+            "used_today": usage["used"], "api_token": user.get("api_token", "")}
+
+
+def public_user(name, user):
+    return {"username": name, "role": user.get("role", "user"), "daily_limit": int(user.get("daily_limit") or 0),
+            "used_today": load_usage(name)["used"], "api_token": user.get("api_token", "")}
+
+
+@app.get("/api/users")
+async def list_users(request: Request):
+    require_admin(request)
+    users = load_users()
+    return {"users": [public_user(n, users[n]) for n in sorted(users)]}
+
+
+@app.post("/api/users")
+async def create_user(request: Request):
+    require_admin(request)
+    body = await request.json()
+    name = valid_username(body.get("username"))
+    pw = valid_password(body.get("password"))
+    limit = parse_limit(body.get("daily_limit", DEFAULT_LIMIT))
+    with DATA_LOCK:
+        users = load_users()
+        if name in users:
+            raise HTTPException(400, "That username is already taken.")
+        users[name] = new_user_record(name, pw, role="user", limit=limit)
+        save_users(users)
+    workspace_for(name)
+    return {"ok": True, "user": public_user(name, users[name])}
+
+
+@app.patch("/api/users/{username}")
+async def update_user(username: str, request: Request):
+    require_admin(request)
+    target = clean_username(username)
+    body = await request.json()
+    with DATA_LOCK:
+        users = load_users()
+        user = users.get(target)
+        if not user:
+            raise HTTPException(404, "User not found.")
+        if "daily_limit" in body:
+            user["daily_limit"] = parse_limit(body.get("daily_limit"))
+        if body.get("password"):
+            user["salt"], user["hash"] = hash_password(valid_password(body.get("password")))
+            caller = request.cookies.get(SESSION_COOKIE, "")
+            for t in [t for t, s in SESSIONS.items() if s.get("user") == target and t != caller]:
+                SESSIONS.pop(t, None)
+            save_sessions()
+        save_users(users)
+        result = public_user(target, user)
+    return {"ok": True, "user": result}
+
+
+@app.delete("/api/users/{username}")
+async def delete_user(username: str, request: Request):
+    admin = require_admin(request)
+    target = clean_username(username)
+    if target == admin:
+        raise HTTPException(400, "You cannot delete your own account.")
+    with DATA_LOCK:
+        users = load_users()
+        if target not in users:
+            raise HTTPException(404, "User not found.")
+        users.pop(target)
+        save_users(users)
+        for t in [t for t, s in SESSIONS.items() if s.get("user") == target]:
+            SESSIONS.pop(t, None)
+        save_sessions()
+    user_states.pop(target, None)
+    shutil.rmtree(user_dir(target), ignore_errors=True)
+    return {"ok": True}
+
+
+CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+MAX_CHATS = 200
+
+
+def load_chats(name):
+    data = load_json(user_dir(name) / "chats.json", [])
+    return data if isinstance(data, list) else []
+
+
+@app.get("/api/chats")
+async def get_chats(request: Request):
+    return {"chats": load_chats(request.state.user)}
+
+
+@app.put("/api/chats/{cid}")
+async def put_chat(cid: str, request: Request):
+    if not CHAT_ID_RE.fullmatch(cid):
+        raise HTTPException(400, "bad chat id")
+    body = await request.json()
+    raw = body.get("messages")
+    if not isinstance(raw, list):
+        raise HTTPException(400, "messages must be a list")
+    msgs = [m for m in raw if isinstance(m, dict)][-5000:]
+    if len(json.dumps(msgs)) > 20_000_000:
+        raise HTTPException(413, "chat is too large to save")
+    chat = {"id": cid, "title": str(body.get("title") or "New chat")[:120], "agent": bool(body.get("agent")),
+            "messages": msgs, "updated": time.time()}
+    name = request.state.user
+    with DATA_LOCK:
+        chats = [c for c in load_chats(name) if isinstance(c, dict) and c.get("id") != cid]
+        chats.insert(0, chat)
+        save_json(user_dir(name) / "chats.json", chats[:MAX_CHATS])
+    return {"ok": True}
+
+
+@app.delete("/api/chats/{cid}")
+async def delete_chat(cid: str, request: Request):
+    name = request.state.user
+    with DATA_LOCK:
+        chats = [c for c in load_chats(name) if isinstance(c, dict) and c.get("id") != cid]
+        save_json(user_dir(name) / "chats.json", chats)
+    return {"ok": True}
 
 
 def load_keys():
@@ -239,13 +569,26 @@ def rank(pid, model):
     return 99
 
 
-def blocked(key):
-    until, reason = cooldown.get(key, (0, ""))
-    return (until, reason) if until > time.time() else None
+def state_for(user=None):
+    """Each account gets its own cooldown/strike counters; None is the shared default."""
+    if user is None:
+        return {"cooldown": cooldown, "strikes": strikes}
+    return user_states.setdefault(user, {"cooldown": {}, "strikes": {}})
 
 
-def pause(key, seconds, reason):
-    cooldown[key] = (time.time() + seconds, reason)
+def blocked(key, user=None):
+    now = time.time()
+    states = [state_for(None)] if user is None else [state_for(user), state_for(None)]
+    for st in states:
+        until, reason = st["cooldown"].get(key, (0, ""))
+        if until > now:
+            return (until, reason)
+    return None
+
+
+def pause(key, seconds, reason, user=None, shared=False):
+    for t in ([None] if (shared or user is None) else [user]):
+        state_for(t)["cooldown"][key] = (time.time() + seconds, reason)
 
 
 async def list_models(pid):
@@ -285,32 +628,33 @@ async def candidates(choice):
     return sorted(order, key=lambda c: f"{c[0]}/{c[1]}" != choice)
 
 
-def retry_seconds(resp, key):
+def retry_seconds(resp, key, user=None):
     value = resp.headers.get("retry-after", "")
     if re.fullmatch(r"\d+(\.\d+)?", value):
         return max(1.0, float(value))
     reset = resp.headers.get("x-ratelimit-reset", "")
     if re.fullmatch(r"\d{13}", reset):
         return max(1.0, int(reset) / 1000 - time.time())
-    strikes[key] = strikes.get(key, 0) + 1
-    return min(3600, 60 * 4 ** (strikes[key] - 1))
+    st = state_for(user)["strikes"]
+    st[key] = st.get(key, 0) + 1
+    return min(3600, 60 * 4 ** (st[key] - 1))
 
 
-def classify(pid, model, resp, body):
+def classify(pid, model, resp, body, user=None):
     code = resp.status_code
     if code == 429:
         whole = "free-models-per" in body  # OpenRouter's limit is shared by all its free models
-        return Failure("rate limit reached", retry_seconds(resp, pid if whole else f"{pid}/{model}"), whole)
+        return Failure("rate limit reached", retry_seconds(resp, pid if whole else f"{pid}/{model}", user), whole)
     if code == 401 or re.search(r"API key not valid|valid API key", body):
-        return Failure("API key rejected", 600, True)
+        return Failure("API key rejected", 600, True, shared=True)
     if code in (402, 403, 404):
-        return Failure(f"not available on this account ({code})", 3600)
+        return Failure(f"not available on this account ({code})", 3600, shared=True)
     if code in (400, 413, 422):
         return Failure(f"could not handle this request ({code})")
     return Failure(f"provider error ({code})", 60)
 
 
-async def stream_one(pid, model, messages, extra, tools=None):
+async def stream_one(pid, model, messages, extra, tools=None, user=None):
     """Yield {"text": ...} and {"tool": ...} deltas from one provider."""
     p = PROVIDERS[pid]
     timeout = httpx.Timeout(240 if p.get("local") else 90 if p.get("queued") else 45, connect=8)
@@ -323,7 +667,7 @@ async def stream_one(pid, model, messages, extra, tools=None):
         async with httpx.AsyncClient(timeout=timeout) as c:
             async with c.stream("POST", p["base"] + "/chat/completions", headers=headers(pid), json=payload) as r:
                 if r.status_code != 200:
-                    raise classify(pid, model, r, (await r.aread()).decode("utf-8", "replace"))
+                    raise classify(pid, model, r, (await r.aread()).decode("utf-8", "replace"), user)
                 async for line in r.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -382,7 +726,7 @@ def has_images(messages):
     return False
 
 
-async def route(messages, choice="auto", extra=None, tools=None):
+async def route(messages, choice="auto", extra=None, tools=None, user=None):
     """Yield events: switch, model, text, reset (discard partial text), done (with content and tool_calls), error."""
     cands = await candidates(choice)
     images = has_images(messages)
@@ -400,13 +744,13 @@ async def route(messages, choice="auto", extra=None, tools=None):
     tried = 0
     for pid, model in cands:
         key = f"{pid}/{model}"
-        if blocked(pid) or blocked(key) or (tools and PROVIDERS[pid].get("no_tools")):
+        if blocked(pid, user) or blocked(key, user) or (tools and PROVIDERS[pid].get("no_tools")):
             continue
         tried += 1
         started = False
         content, calls = "", {}
         try:
-            async for ev in stream_one(pid, model, messages, extra or {}, tools):
+            async for ev in stream_one(pid, model, messages, extra or {}, tools, user):
                 if not started:
                     started = True
                     yield {"type": "model", "model": key, "provider": PROVIDERS[pid]["name"]}
@@ -415,8 +759,9 @@ async def route(messages, choice="auto", extra=None, tools=None):
                     yield {"type": "text", "text": ev["text"]}
                 else:
                     accumulate_tool(calls, ev["tool"])
-            strikes.pop(key, None)
-            strikes.pop(pid, None)
+            st = state_for(user)["strikes"]
+            st.pop(key, None)
+            st.pop(pid, None)
             tool_calls = [{"id": t["id"] or f"call_{int(time.time() * 1000)}_{i}", "type": "function",
                            "function": {"name": t["name"], "arguments": t["arguments"]}}
                           for i, (_, t) in enumerate(sorted(calls.items()))]
@@ -424,7 +769,7 @@ async def route(messages, choice="auto", extra=None, tools=None):
             return
         except Failure as f:
             if f.seconds:
-                pause(pid if f.whole_provider else key, f.seconds, f.reason)
+                pause(pid if f.whole_provider else key, f.seconds, f.reason, user=user, shared=f.shared)
             if started:
                 yield {"type": "reset"}
             yield {"type": "switch", "model": key, "reason": f.reason}
@@ -439,8 +784,10 @@ async def route(messages, choice="auto", extra=None, tools=None):
     elif tried:
         msg = "Every available free model failed just now. Try again shortly, or add another free key in Settings."
     else:
-        waits = [v[0] for v in cooldown.values() if v[0] > time.time()]
-        mins = max(1, round((min(waits) - time.time()) / 60)) if waits else 1
+        now = time.time()
+        cds = [state_for(None)["cooldown"]] if user is None else [state_for(user)["cooldown"], state_for(None)["cooldown"]]
+        waits = [v[0] for cd in cds for v in cd.values() if v[0] > now]
+        mins = max(1, round((min(waits) - now) / 60)) if waits else 1
         msg = f"Every free model is resting. The next one is back in about {mins} min. Adding another key or Ollama avoids this."
     yield {"type": "error", "message": msg}
 
@@ -455,11 +802,13 @@ async def read_messages(request):
 
 @app.post("/api/chat")
 async def chat(request: Request):
+    user = request.state.user
     body, messages = await read_messages(request)
-    messages = expand_messages(messages, ROOT)
+    use_quota(user)
+    messages = expand_messages(messages, workspace_for(user))
 
     async def events():
-        async for e in route(messages, body.get("model", "auto")):
+        async for e in route(messages, body.get("model", "auto"), user=user):
             if e["type"] == "done":
                 e = {"type": "done", "model": e["model"]}
             yield json.dumps(e) + "\n"
@@ -754,13 +1103,13 @@ def clean_messages(items):
     return out
 
 
-async def agent_stream(messages, ws, choice, auto):
+async def agent_stream(messages, ws, choice, auto, user=None):
     history = clean_messages(messages)
     transcript = []
     for _ in range(MAX_STEPS):
         convo = [{"role": "system", "content": system_prompt(ws)}] + history + transcript
         result = err = None
-        async for e in route(convo, choice, None, TOOLS):
+        async for e in route(convo, choice, None, TOOLS, user):
             if e["type"] == "done":
                 result = e
             elif e["type"] == "error":
@@ -821,19 +1170,15 @@ async def agent_stream(messages, ws, choice, auto):
 
 @app.post("/api/agent")
 async def agent(request: Request):
+    user = request.state.user
     body, messages = await read_messages(request)
-    raw_ws = str(body.get("workspace") or "").strip()
-    try:
-        ws = (Path(raw_ws) if raw_ws else ROOT).expanduser().resolve()
-    except OSError:
-        raise HTTPException(400, "workspace path is not valid")
-    if not ws.is_dir():
-        raise HTTPException(400, f"workspace folder not found: {ws}")
+    use_quota(user)
+    ws = workspace_for(user).resolve()
     messages = expand_messages(messages, ws)
     choice, auto = body.get("model", "auto"), bool(body.get("auto"))
 
     async def events():
-        async for e in agent_stream(messages, ws, choice, auto):
+        async for e in agent_stream(messages, ws, choice, auto, user):
             yield json.dumps(e) + "\n"
     return StreamingResponse(events(), media_type="application/x-ndjson")
 
@@ -1040,13 +1385,7 @@ async def upload(request: Request):
         raise HTTPException(400, "bad file data")
     if len(data) > UPLOAD_MAX:
         raise HTTPException(400, f"file is too big (max {UPLOAD_MAX // (1024 * 1024)} MB)")
-    raw_ws = str(body.get("workspace") or "").strip()
-    try:
-        base = (Path(raw_ws) if raw_ws else ROOT).expanduser().resolve()
-    except OSError:
-        raise HTTPException(400, "workspace path is not valid")
-    if not base.is_dir():
-        raise HTTPException(400, f"workspace folder not found: {base}")
+    base = workspace_for(request.state.user).resolve()
     name = safe_upload_name(body.get("name") or "file")
     p = unique_path(base / "uploads", name)
     p.write_bytes(data)
@@ -1063,20 +1402,22 @@ async def info(request: Request):
 
 
 @app.get("/api/status")
-async def status():
+async def status(request: Request):
+    user = request.state.user
     out = []
     for pid, p in PROVIDERS.items():
         models = await list_models(pid) if ready(pid) else []
-        rest = blocked(pid)
+        rest = blocked(pid, user)
         out.append({
             "id": pid, "name": p["name"], "signup": p["signup"], "local": bool(p.get("local")), "keyless": bool(p.get("keyless")),
             "has_key": bool(load_keys().get(pid)), "problem": rest[1] if rest else None,
-            "models": [{"id": f"{pid}/{m}", "resting": bool(rest or blocked(f"{pid}/{m}"))} for m in models]})
+            "models": [{"id": f"{pid}/{m}", "resting": bool(rest or blocked(f"{pid}/{m}", user))} for m in models]})
     return out
 
 
 @app.post("/api/keys")
 async def save_key(request: Request):
+    require_admin(request)
     body = await request.json()
     pid, key = body.get("provider"), str(body.get("key", "")).strip()
     if pid not in PROVIDERS or PROVIDERS[pid].get("local") or PROVIDERS[pid].get("keyless"):
@@ -1093,6 +1434,10 @@ async def save_key(request: Request):
     for d in (cooldown, strikes):
         for k in [k for k in d if k == pid or k.startswith(pid + "/")]:
             del d[k]
+    for ust in user_states.values():
+        for d in (ust.get("cooldown", {}), ust.get("strikes", {})):
+            for k in [k for k in d if k == pid or k.startswith(pid + "/")]:
+                del d[k]
     return {"ok": True}
 
 
@@ -1105,11 +1450,16 @@ async def v1_models():
 
 @app.post("/v1/chat/completions")
 async def v1_chat(request: Request):
+    user = request.state.user
     body, messages = await read_messages(request)
+    try:
+        use_quota(user)
+    except HTTPException as e:
+        return JSONResponse({"error": {"message": e.detail, "type": "rate_limit" if e.status_code == 429 else "invalid_request_error"}}, e.status_code)
     keep = ("temperature", "top_p", "max_tokens", "stop", "response_format", "tool_choice")
     extra = {k: body[k] for k in keep if k in body}
     text, calls, used, error = [], None, None, None
-    async for e in route(messages, body.get("model", "auto"), extra, body.get("tools") or None):
+    async for e in route(messages, body.get("model", "auto"), extra, body.get("tools") or None, user):
         if e["type"] == "text":
             text.append(e["text"])
         elif e["type"] == "reset":
@@ -1145,16 +1495,18 @@ async def v1_chat(request: Request):
 
 @app.get("/")
 async def index(request: Request):
-    if not authed(request):
-        return HTMLResponse(LOGIN_HTML)
+    if not load_users():
+        return auth_page("setup")
+    if not current_user(request):
+        return auth_page("login")
     return FileResponse(ROOT / "static" / "index.html")
 
 
 if __name__ == "__main__":
     url = f"http://127.0.0.1:{PORT}"
     print(f"Free AI is running at {url}  (close this window to stop it)")
-    if PASSWORD:
-        print("Password protection is ON: log in with your FREE_AI_PASSWORD.")
+    if not load_users():
+        print("No accounts yet: open the page and create the admin account.")
     on_server = bool(os.environ.get("RENDER") or os.environ.get("FREE_AI_CLOUD"))
     if HOST in ("0.0.0.0", "::") and not on_server:
         for ip in lan_ips():
