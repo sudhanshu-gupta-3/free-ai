@@ -33,8 +33,9 @@ USERS_FILE = DATA_DIR / "users.json"
 SESSIONS_FILE = DATA_DIR / "sessions.json"
 PORT = int(os.environ.get("FREE_AI_PORT") or os.environ.get("PORT") or "8766")
 HOST = os.environ.get("FREE_AI_HOST", "0.0.0.0")  # listens on the local network so phones on the same Wi-Fi can connect
-DEFAULT_LIMIT = int(os.environ.get("FREE_AI_DEFAULT_LIMIT", "100"))  # new users' daily request quota (0 = unlimited)
+DEFAULT_LIMIT = int(os.environ.get("FREE_AI_DEFAULT_LIMIT", "0"))  # new users' daily request quota (0 = unlimited)
 SESSION_DAYS = 30
+SIGNUP_OPEN = os.environ.get("FREE_AI_SIGNUP", "1") != "0"  # let people create their own accounts from the login page
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,31}$")
 MODEL_TTL = 1800
 UPLOAD_MAX = 20 * 1024 * 1024
@@ -53,6 +54,16 @@ PROVIDERS = {
                    "signup": "https://openrouter.ai/keys", "prefer": [r"glm", r"ultra", r"gemma.*31b", r"super"]},
     "mistral": {"name": "Mistral", "base": "https://api.mistral.ai/v1", "vision": True,
                 "signup": "https://console.mistral.ai/api-keys", "only": r"latest", "prefer": [r"mistral-large", r"mistral-medium", r"mistral-small"]},
+    "sambanova": {"name": "SambaNova", "base": "https://api.sambanova.ai/v1",
+                  "signup": "https://cloud.sambanova.ai/apis",
+                  "prefer": [r"GLM", r"gpt-oss", r"MiniMax", r"gemma"]},
+    "nvidia": {"name": "NVIDIA NIM", "base": "https://integrate.api.nvidia.com/v1",
+               "signup": "https://build.nvidia.com/explore/discover",
+               "only": r"nemotron-3|qwen|kimi|glm|gemma|minimax|deepseek|step-5|inkling|laguna",
+               "prefer": [r"nemotron-3-ultra", r"deepseek", r"glm", r"qwen", r"kimi", r"nemotron-3\.5-(lightning|super)", r"minimax", r"gemma-4"]},
+    "huggingface": {"name": "Hugging Face", "base": "https://router.huggingface.co/v1",
+                    "signup": "https://huggingface.co/settings/tokens",
+                    "prefer": [r"DeepSeek-V4", r"Kimi-K3", r"Qwen4", r"GLM-5", r"GLM-4\.7", r"gpt-oss-120b", r"gemma-4", r"Llama-3\.3"]},
     # No key needed. OVHcloud allows most models one keyless request per YEAR; this one gets 2 per minute.
     # Keyless prompts are capped at 1000 characters, too small for tool definitions, so agent mode skips it.
     "ovh": {"name": "OVHcloud", "base": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
@@ -63,7 +74,8 @@ PROVIDERS = {
                "signup": "https://ollama.com/download", "local": True, "vision": True, "prefer": []},
 }
 NOT_CHAT = re.compile(r"whisper|tts|guard|embed|image|audio|live|ocr|moderation|vision-only|orpheus|"
-                      r"transcri|voxtral|safety|toolcall|robotics|veo|imagen|lyria|computer-use|realtime", re.I)
+                      r"transcri|voxtral|safety|toolcall|robotics|veo|imagen|lyria|computer-use|realtime|"
+                      r"detector|rerank|gliner|nvclip|calibration|riva|decider|retriev", re.I)
 
 app = FastAPI()
 model_cache = {}   # provider -> (fetched_at, [ids])
@@ -127,17 +139,19 @@ h1{margin:0;font-size:22px}p{margin:0;color:var(--soft);font-size:14px}
 input{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
 button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on);cursor:pointer}
 button:disabled{opacity:.6}#err{color:var(--bad);font-size:14px;min-height:1.2em}
+a.alt{color:var(--accent);font-size:14px;text-align:center;text-decoration:none}a.alt:hover{text-decoration:underline}
 </style></head><body><form id="f"><h1 id="h">Free AI</h1><p id="p"></p>
 <input id="user" autocomplete="username" placeholder="Username" autofocus autocapitalize="none" spellcheck="false" aria-label="Username">
 <input id="pw" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
 <input id="pw2" type="password" autocomplete="new-password" placeholder="Confirm password" aria-label="Confirm password" hidden>
-<button id="b" type="submit">Log in</button><div id="err" role="alert"></div></form>
+<button id="b" type="submit">Log in</button><div id="err" role="alert"></div><a id="alt" class="alt" hidden></a></form>
 <script>
-const MODE="__MODE__",f=document.getElementById('f'),u=document.getElementById('user'),pw=document.getElementById('pw'),pw2=document.getElementById('pw2'),b=document.getElementById('b'),err=document.getElementById('err');
+const MODE="__MODE__",f=document.getElementById('f'),u=document.getElementById('user'),pw=document.getElementById('pw'),pw2=document.getElementById('pw2'),b=document.getElementById('b'),err=document.getElementById('err'),alt=document.getElementById('alt');
 if(MODE==='setup'){document.getElementById('h').textContent='Set up Free AI';document.getElementById('p').textContent='No accounts exist yet. Create the admin account; you can add other people later in Settings.';pw2.hidden=false;pw.autocomplete='new-password';b.textContent='Create admin account'}
-else{document.getElementById('p').textContent='Log in to your account.'}
-f.onsubmit=async e=>{e.preventDefault();err.textContent='';if(!u.value.trim()||!pw.value)return;if(MODE==='setup'&&pw.value!==pw2.value){err.textContent='Passwords do not match';return}
- b.disabled=true;try{const r=await fetch(MODE==='setup'?'/api/setup':'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u.value.trim(),password:pw.value})});
+else if(MODE==='signup'){document.getElementById('h').textContent='Create your account';document.getElementById('p').textContent='Pick a username and password. You get your own private chats, files and daily quota.';pw2.hidden=false;pw.autocomplete='new-password';pw.placeholder='Password (8+ characters)';b.textContent='Create account';alt.href='/login';alt.textContent='Already have an account? Log in';alt.hidden=false}
+else{document.getElementById('p').textContent='Log in to your account.';alt.href='/signup';alt.textContent='New here? Create an account';alt.hidden=false}
+f.onsubmit=async e=>{e.preventDefault();err.textContent='';if(!u.value.trim()||!pw.value)return;if(MODE!=='login'&&pw.value!==pw2.value){err.textContent='Passwords do not match';return}
+ b.disabled=true;try{const r=await fetch(MODE==='setup'?'/api/setup':MODE==='signup'?'/api/register':'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u.value.trim(),password:pw.value})});
  if(r.ok){location.reload();return}let m='Something went wrong';try{m=(await r.json()).detail||m}catch{}if(Array.isArray(m))m=m[0].msg||'Invalid input';err.textContent=m}
  catch{err.textContent='Could not reach the server. Is it still running?'}b.disabled=false;pw.select()};
 </script></body></html>"""
@@ -151,6 +165,7 @@ SESSION_COOKIE = "freeai_session"
 DATA_LOCK = threading.RLock()
 USAGE_LOCK = threading.RLock()
 login_fails = {}  # ip -> (failed attempts, window start)
+signup_ips = {}  # ip -> (accounts created, window start)
 
 
 def load_json(path, default):
@@ -346,7 +361,7 @@ def same_origin(origin, host):
     return u.scheme in ("http", "https") and bool(u.netloc) and u.netloc == host.strip().lower()
 
 
-OPEN_PATHS = {"/", "/api/login", "/api/setup", "/favicon.ico"}
+OPEN_PATHS = {"/", "/login", "/signup", "/api/login", "/api/register", "/api/setup", "/favicon.ico"}
 
 
 @app.middleware("http")
@@ -400,6 +415,51 @@ async def login(request: Request):
     return login_response(name, request)
 
 
+@app.post("/api/register")
+async def register(request: Request):
+    if not load_users():
+        raise HTTPException(400, "Free AI is not set up yet.")
+    if not SIGNUP_OPEN:
+        raise HTTPException(403, "New accounts are closed. Ask the admin to create one for you.")
+    ip = request.client.host if request.client else "?"
+    now = time.time()
+    count, since = signup_ips.get(ip, (0, now))
+    if now - since > 3600:
+        count, since = 0, now
+    if count >= 20:
+        raise HTTPException(429, "Too many accounts created from this address. Try again later.")
+    body = await request.json()
+    name = valid_username(body.get("username"))
+    pw = valid_password(body.get("password"))
+    with DATA_LOCK:
+        users = load_users()
+        if name in users:
+            raise HTTPException(400, "That username is already taken.")
+        users[name] = new_user_record(name, pw, role="user", limit=DEFAULT_LIMIT)
+        save_users(users)
+    signup_ips[ip] = (count + 1, since)
+    workspace_for(name)
+    return login_response(name, request)
+
+
+@app.get("/login")
+async def login_page(request: Request):
+    if not load_users():
+        return auth_page("setup")
+    if current_user(request):
+        return FileResponse(ROOT / "static" / "index.html")
+    return auth_page("login")
+
+
+@app.get("/signup")
+async def signup_page(request: Request):
+    if not load_users():
+        return auth_page("setup")
+    if not SIGNUP_OPEN or current_user(request):
+        return auth_page("login")
+    return auth_page("signup")
+
+
 @app.post("/api/logout")
 async def logout(request: Request):
     token = request.cookies.get(SESSION_COOKIE, "")
@@ -418,6 +478,27 @@ async def me(request: Request):
     usage = load_usage(name)
     return {"username": name, "role": user.get("role", "user"), "daily_limit": int(user.get("daily_limit") or 0),
             "used_today": usage["used"], "api_token": user.get("api_token", "")}
+
+
+@app.post("/api/me/password")
+async def change_password(request: Request):
+    name = request.state.user
+    body = await request.json()
+    current = str(body.get("current") or "")
+    new = valid_password(body.get("password"))
+    with DATA_LOCK:
+        users = load_users()
+        user = users.get(name)
+        if not user or not check_password(user, current):
+            raise HTTPException(400, "Current password is wrong.")
+        salt, digest = hash_password(new)
+        user["salt"], user["hash"] = salt, digest
+        save_users(users)
+        caller = request.cookies.get(SESSION_COOKIE, "")
+        for t in [t for t, s in SESSIONS.items() if s.get("user") == name and t != caller]:
+            SESSIONS.pop(t, None)
+        save_sessions()
+    return {"ok": True}
 
 
 def public_user(name, user):

@@ -76,8 +76,8 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);c
 <input type="file" id="file" multiple hidden>
 <textarea id="in" rows="1" placeholder="Ask anything" aria-label="Message"></textarea><button class="main" id="send">Send</button></div></form></main>
 <dialog id="dlg"><h2>Settings</h2>
-<div class="setsec"><h3>Account</h3><div id="acct" class="note"></div><p class="note">API token for OpenAI-compatible tools: send it as <code>Authorization: Bearer &lt;token&gt;</code> to this server's <code>/v1</code> endpoint. Keep it private.</p><input id="token" class="tok" readonly aria-label="API token"><div class="userbtns" style="margin-top:8px"><button type="button" id="copy">Copy API token</button><button type="button" id="logout2">Log out</button></div></div>
-<div class="setsec" id="usec" hidden><h3>People</h3><p class="note">Everyone has their own chats, files, model cooldowns and daily request quota (0 = unlimited). Each new person logs in with their username and password.</p><div id="users"></div>
+<div class="setsec"><h3>Account</h3><div id="acct" class="note"></div><p class="note">API token for OpenAI-compatible tools: send it as <code>Authorization: Bearer &lt;token&gt;</code> to this server's <code>/v1</code> endpoint. Keep it private.</p><input id="token" class="tok" readonly aria-label="API token"><div class="userbtns" style="margin-top:8px"><button type="button" id="copy">Copy API token</button><button type="button" id="logout2">Log out</button></div><form id="chpw" style="margin-top:8px"><input id="cp0" type="password" placeholder="Current password" autocomplete="current-password" aria-label="Current password"><input id="cp1" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" aria-label="New password"><button>Change password</button></form><div id="cpmsg" class="note"></div></div>
+<div class="setsec" id="usec" hidden><h3>People</h3><p class="note">Everyone has their own chats, files, model cooldowns and daily request quota (0 = unlimited). People can create their own account from the login page, or you can add one here.</p><div id="users"></div>
 <form id="adduser"><input id="nu" placeholder="Username" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="New username"><input id="np" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="New password"><input id="nl" type="number" min="0" max="100000" placeholder="Daily limit" aria-label="Daily request limit"><button class="main">Add person</button></form><div id="uerr" class="note err"></div></div>
 <div class="setsec" id="ksec"><h3>Model keys</h3><p class="note">Keys are shared by everyone on this server. They are optional: the app works without any, and each free key you add gives it more models to switch between. Image attachments need a key for a model that can see images (Gemini or OpenRouter).</p><div id="notadmin" class="note" hidden>Only the admin can change model keys.</div><div id="provs"></div></div>
 <p class="note" id="phone"></p><form method="dialog"><button>Close</button></form></dialog>
@@ -183,6 +183,11 @@ async function doLogout(){try{await fetch('/api/logout',{method:'POST'})}catch{}
 $('logout').onclick=doLogout;
 $('logout2').onclick=()=>{$('dlg').close();doLogout()};
 $('copy').onclick=async()=>{const t=$('token');t.select();try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(t.value);else document.execCommand('copy');$('copy').textContent='Copied'}catch{$('copy').textContent='Select and copy'}};
+$('chpw').onsubmit=async e=>{e.preventDefault();const m=$('cpmsg');m.className='note';m.textContent='';
+ const current=$('cp0').value,password=$('cp1').value;if(!current||!password)return;
+ const r=await fetch('/api/me/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current,password})});
+ if(!r.ok){m.className='note err';m.textContent=await detailMsg(r,'Could not change password');return}
+ $('cp0').value='';$('cp1').value='';m.textContent='Password changed. Other devices were signed out.'};
 $('adduser').onsubmit=async e=>{e.preventDefault();$('uerr').textContent='';
  const body={username:$('nu').value.trim(),password:$('np').value},lim=$('nl').value.trim();
  if(lim!=='')body.daily_limit=Number(lim);

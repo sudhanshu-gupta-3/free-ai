@@ -248,6 +248,30 @@ async def auth_checks():
         assert (await anon.get("/api/me")).status_code == 401
     print("ok  first-run setup, cookie login/logout, and the login page work")
 
+    assert {"sambanova", "nvidia", "huggingface"} <= set(A.PROVIDERS)
+    async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as anon:
+        assert "Log in to your account" in (await anon.get("/login")).text
+        assert "Create your account" in (await anon.get("/signup")).text
+        r = await anon.post("/api/register", json={"username": "Carol", "password": "carol-pass-123"})
+        assert r.status_code == 200 and r.cookies.get(A.SESSION_COOKIE), r.text
+        me = (await anon.get("/api/me")).json()
+        assert me["username"] == "carol" and me["role"] == "user" and me["daily_limit"] == 0, me
+        assert "New chat" in (await anon.get("/")).text
+        assert (await anon.post("/api/register", json={"username": "carol", "password": "carol-pass-123"})).status_code == 400
+        assert (await anon.post("/api/register", json={"username": "x!", "password": "dave-pass-123"})).status_code == 400
+        assert (await anon.post("/api/register", json={"username": "dave", "password": "short"})).status_code == 400
+        assert (await anon.post("/api/me/password", json={"current": "wrong-pass", "password": "carol-pass-456"})).status_code == 400
+        assert (await anon.post("/api/me/password", json={"current": "carol-pass-123", "password": "carol-pass-456"})).status_code == 200
+        assert (await anon.post("/api/logout")).status_code == 200
+        assert (await anon.post("/api/login", json={"username": "carol", "password": "carol-pass-123"})).status_code == 401
+        assert (await anon.post("/api/login", json={"username": "carol", "password": "carol-pass-456"})).status_code == 200
+        async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as adm0:
+            adm0.headers.update(auth_header())
+            cu = [u for u in (await adm0.get("/api/users")).json()["users"] if u["username"] == "carol"]
+            assert cu and cu[0]["role"] == "user" and cu[0]["daily_limit"] == 0, cu
+            assert (await adm0.delete("/api/users/carol")).status_code == 200
+    print("ok  people can sign up, get unlimited access by default, change their password, and admins can still remove them")
+
     async with Real(transport=httpx.ASGITransport(app=A.app), base_url=f"http://127.0.0.1:{A.PORT}") as adm:
         adm.headers.update(auth_header())
         r = await adm.post("/api/users", json={"username": "Bob", "password": "bob-pass-123", "daily_limit": 2})
